@@ -1,0 +1,60 @@
+{
+  "incident_id": "INC-EXT-DNS-001",
+  "title": "Core DNS resolution failure from external telemetry",
+  "topology": [
+    {
+      "id": "CORE-DNS1",
+      "name": "DNS-1",
+      "domain": "CORE",
+      "ne_type": "DNS",
+      "parents": []
+    },
+    {
+      "id": "CORE-UPF1",
+      "name": "UPF-1",
+      "domain": "CORE",
+      "ne_type": "UPF",
+      "parents": []
+    },
+    {
+      "id": "SVC-DATA",
+      "name": "Data-Service",
+      "domain": "SERVICE",
+      "ne_type": "service",
+      "parents": ["CORE-DNS1", "CORE-UPF1"]
+    }
+  ],
+  "alarms": [
+    {
+      "id": "EXT-A1",
+      "ne_id": "CORE-DNS1",
+      "alarm_type": "DNSResolutionFailure",
+      "severity": "major",
+      "t": 0
+    },
+    {
+      "id": "EXT-A2",
+      "ne_id": "SVC-DATA",
+      "alarm_type": "ServiceUnreachable",
+      "severity": "major",
+      "t": 6
+    }
+  ],
+  "kpis": [
+    {
+      "ne_id": "SVC-DATA",
+      "kpi": "user_throughput",
+      "baseline": 50.0,
+      "value": 30.0,
+      "t": 6
+    }
+  ],
+  "logs": [
+    {
+      "ne_id": "CORE-DNS1",
+      "template": "DNS query timeout for core NF endpoint",
+      "severity": "ERROR",
+      "t": 1
+    }
+  ]
+}

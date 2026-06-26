@@ -1,0 +1,16 @@
+[project]
+name = "telco-marco"
+version = "0.1.0"
+description = "TELCO-MARCO: Multi-Agent Reasoning & Consensus Orchestration for Telecom Incident Troubleshooting"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+ui = ["streamlit>=1.30"]
+llm = ["openai>=1.0", "python-dotenv>=1.0"]
+
+[project.scripts]
+telco-marco = "telco_marco.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["telco_marco*"]

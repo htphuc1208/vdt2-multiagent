@@ -1,0 +1,12 @@
+# Core prototype runs with stdlib only (mock LLM backend).
+# Optional extras enable a real LLM backend and the web UI.
+
+# --- Optional: web demo UI ---
+streamlit>=1.30
+
+# --- Optional: real LLM backends (OpenAI and DeepSeek) ---
+openai>=1.0
+python-dotenv>=1.0
+
+# --- Optional: nicer graph rendering ---
+networkx>=3.0
