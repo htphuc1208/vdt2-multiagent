@@ -1,0 +1,54 @@
+{
+  "schema": "telco-marco-llm-matrix-readiness-v1",
+  "status": "superseded_by_complete_artifact",
+  "generated_date": "2026-06-28",
+  "superseded_date": "2026-06-29",
+  "superseded_by": "artifacts/llm-matrix.json",
+  "dataset": {
+    "path": "artifacts/rcaeval-all.jsonl",
+    "sha256": "43ae7f20373cf962d3e5756b20178caeaf8791f41a1b0b5b10ced9826877b4d2",
+    "selected_split": "test",
+    "case_limit": 30
+  },
+  "required_providers": [
+    "openai:gpt-4o-mini",
+    "deepseek:deepseek-v4-pro"
+  ],
+  "required_inputs": [
+    "OPENAI_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "pricing JSON with positive input_per_1m and output_per_1m for both provider:model keys"
+  ],
+  "observed_blockers": [],
+  "completion_summary": {
+    "status": "complete",
+    "case_count": 30,
+    "providers": {
+      "openai:gpt-4o-mini": {
+        "root_accuracy": 0.9666666666666667,
+        "fault_class_accuracy": 0.7666666666666667,
+        "root_and_fault_accuracy": 0.7333333333333333,
+        "estimated_cost_per_incident_usd": 0.0017357950000000005,
+        "gvl_rejection_rate": 0.29850746268656714
+      },
+      "deepseek:deepseek-v4-pro": {
+        "root_accuracy": 0.9,
+        "fault_class_accuracy": 0.7,
+        "root_and_fault_accuracy": 0.6666666666666666,
+        "estimated_cost_per_incident_usd": 0.0045263635,
+        "gvl_rejection_rate": 0.08333333333333333
+      }
+    }
+  },
+  "pricing_template": "examples/llm-pricing.template.json",
+  "reproduce_command": [
+    "python3 -m telco_marco.cli evaluate-llm-matrix",
+    "--dataset artifacts/rcaeval-all.jsonl",
+    "--split test",
+    "--providers openai:gpt-4o-mini,deepseek:deepseek-v4-pro",
+    "--case-limit 30",
+    "--pricing-file artifacts/llm-pricing.json",
+    "--output artifacts/llm-matrix.json"
+  ],
+  "claim_policy": "Use artifacts/llm-matrix.json for paper-facing LLM matrix claims; this historical readiness manifest is no longer a blocker."
+}

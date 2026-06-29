@@ -1,0 +1,4 @@
+{"accepted": true, "case_id": "RCAEval-RE1-OB-adservice_cpu-3", "confidence": 0.0, "fault_class": "cpu", "latency_ms": 1931.5742579965445, "method": "rcaeval_pc_randomwalk", "root": "cartservice", "roots": ["cartservice"]}
+{"accepted": true, "case_id": "RCAEval-RE1-OB-adservice_cpu-4", "confidence": 0.0, "fault_class": "cpu", "latency_ms": 5888.030219997745, "method": "rcaeval_pc_randomwalk", "root": "cartservice", "roots": ["cartservice"]}
+{"accepted": true, "case_id": "RCAEval-RE1-OB-adservice_cpu-5", "confidence": 0.0, "fault_class": "cpu", "latency_ms": 4540.684876999876, "method": "rcaeval_pc_randomwalk", "root": "cartservice", "roots": ["cartservice"]}
+{"accepted": true, "case_id": "RCAEval-RE1-OB-adservice_delay-3", "confidence": 0.0, "fault_class": "cpu", "latency_ms": 2171.853241001372, "method": "rcaeval_pc_randomwalk", "root": "cartservice", "roots": ["cartservice"]}

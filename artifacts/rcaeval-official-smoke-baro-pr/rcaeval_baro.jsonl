@@ -1,0 +1,1 @@
+{"accepted": true, "case_id": "RCAEval-RE1-OB-adservice_cpu-3", "confidence": 0.0, "fault_class": "cpu", "latency_ms": 321.09088899960625, "method": "rcaeval_baro", "root": "adservice", "roots": ["adservice"]}

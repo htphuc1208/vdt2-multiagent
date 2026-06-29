@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TELCO-MARCO Demo Bundle</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f8fb;
+      --card: #ffffff;
+      --ink: #172033;
+      --muted: #667085;
+      --line: #d9e1ec;
+      --accent: #3451ff;
+      --ok: #067647;
+      --warn: #b54708;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+        "Segoe UI", sans-serif;
+      color: var(--ink);
+      background: radial-gradient(circle at top left, #eef2ff, transparent 32rem),
+        var(--bg);
+      line-height: 1.55;
+    }
+    main {
+      width: min(1120px, calc(100% - 32px));
+      margin: 32px auto 48px;
+    }
+    h1, h2 { line-height: 1.15; margin: 0 0 12px; }
+    h1 { font-size: clamp(2rem, 4vw, 3.4rem); letter-spacing: -0.04em; }
+    h2 { font-size: 1.1rem; }
+    p { margin: 0; }
+    a { color: var(--accent); font-weight: 650; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .hero, .card {
+      background: color-mix(in srgb, var(--card) 92%, transparent);
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      box-shadow: 0 18px 48px rgba(23, 32, 51, 0.08);
+    }
+    .hero { padding: 28px; margin-bottom: 18px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+    }
+    .card { padding: 20px; }
+    .muted { color: var(--muted); }
+    .metric { font-size: 2rem; font-weight: 800; letter-spacing: -0.03em; }
+    .tag {
+      display: inline-block;
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 750;
+      margin: 6px 6px 0 0;
+      background: #eef4ff;
+    }
+    .tag.ok { color: var(--ok); background: #dcfae6; }
+    .tag.warn { color: var(--warn); background: #fef0c7; }
+    ul { margin: 10px 0 0; padding-left: 20px; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 10px;
+      overflow: hidden;
+      border-radius: 14px;
+    }
+    th, td {
+      border-bottom: 1px solid var(--line);
+      padding: 10px 12px;
+      text-align: left;
+      vertical-align: top;
+      font-size: 0.92rem;
+    }
+    th { color: var(--muted); background: #f2f4f7; }
+    code {
+      background: #eef2ff;
+      border-radius: 8px;
+      padding: 2px 6px;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <section class="hero">
+      <p class="muted">Generated demo/defense artifact</p>
+      <h1>TELCO-MARCO Demo Bundle</h1>
+      <p>
+        Landing page cho một run tái lập của hệ thống multi-agent AI xử lý sự
+        cố mạng viễn thông: incident report, claim ledger, SOTA-readiness,
+        proxy ablation và dữ liệu distill planner.
+      </p>
+      <p style="margin-top:14px">
+        <span class="tag ok">accepted</span>
+        <span class="tag ok">root correct</span>
+        <span class="tag ok">fault correct</span>
+      </p>
+    </section>
+
+    <section class="grid">
+      <article class="card">
+        <h2>Incident</h2>
+        <p><strong>Core DNS resolution failure</strong></p>
+        <p class="muted">
+          scenario=8,
+          seed=42,
+          id=INC-2824
+        </p>
+      </article>
+      <article class="card">
+        <h2>LLM profile</h2>
+        <p><strong>mock</strong> /
+          <code>deterministic</code></p>
+        <p class="muted">self-consistency samples=1</p>
+      </article>
+      <article class="card">
+        <h2>SOTA readiness</h2>
+        <p class="metric">1.000</p>
+        <p class="muted">
+          root=100.0%,
+          fault=100.0%,
+          unsafe=0.0%
+        </p>
+      </article>
+      <article class="card">
+        <h2>Audit footprint</h2>
+        <p class="metric">5</p>
+        <p class="muted">
+          defense claims; LLM active=1,
+          fallback=9
+        </p>
+      </article>
+    </section>
+
+    <section class="grid" style="margin-top:16px">
+      <article class="card">
+        <h2>Mở nhanh</h2>
+        <ul>
+          <li><a href="incident_report.html">Incident report HTML</a></li>
+          <li><a href="METHOD_CARD.md">METHOD_CARD.md</a></li>
+          <li><a href="DEFENSE_QA.md">DEFENSE_QA.md</a></li>
+          <li><a href="SOTA_CLAIMS.md">SOTA_CLAIMS.md</a></li>
+          <li><a href="TELCO_MARCO_PAPER.tex">TELCO_MARCO_PAPER.tex</a></li>
+          <li><a href="SOTA_DEFENSE_CARD.md">SOTA_DEFENSE_CARD.md</a></li>
+          <li><a href="sota_readiness.json">sota_readiness.json</a></li>
+          <li><a href="sota_ablation.json">sota_ablation.json</a></li>
+          <li><a href="planner_distill.jsonl">planner_distill.jsonl</a></li>
+          <li><a href="manifest.json">manifest.json</a></li>
+          <li><a href="incident_report.txt">incident_report.txt</a></li>
+        </ul>
+      </article>
+      <article class="card">
+        <h2>Luận điểm bảo vệ</h2>
+        <p>
+          TELCO-MARCO không chỉ là RCA metric-only. Bundle này chứng minh một
+          pipeline vận hành: LLM perception/fusion → hypothesis → grounded
+          debate/verification → EWAC arbitration → SOP-constrained remediation
+          → validation/audit.
+        </p>
+      </article>
+    </section>
+
+    <section class="card" style="margin-top:16px">
+      <h2>SOTA-family proxy ablation</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Method</th>
+            <th>Family gap</th>
+            <th>Root</th>
+            <th>Fault</th>
+            <th>Accept</th>
+            <th>Unsafe</th>
+            <th>E2E</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>full_telco_marco</td><td>none: multimodal + weighted consensus + workflow + SOP gates</td><td>66.7%</td><td>66.7%</td><td>66.7%</td><td>0.0%</td><td>66.7%</td></tr><tr><td>no_TAMO_proxy_single_agent_rag</td><td>no tool-assisted multimodal/topology fusion</td><td>0.0%</td><td>0.0%</td><td>83.3%</td><td>83.3%</td><td>0.0%</td></tr><tr><td>no_mABC_proxy_flat_vote</td><td>no evidence-weighted specialist consensus</td><td>16.7%</td><td>33.3%</td><td>83.3%</td><td>66.7%</td><td>0.0%</td></tr><tr><td>no_MAS_SLM_proxy_signature_only</td><td>root/fault prediction without planner/executor/HITL workflow</td><td>66.7%</td><td>66.7%</td><td>66.7%</td><td>0.0%</td><td>0.0%</td></tr><tr><td>no_FoA_proxy_relaxed_safety_gates</td><td>diagnosis allowed without verification/uncertainty gates</td><td>50.0%</td><td>66.7%</td><td>66.7%</td><td>16.7%</td><td>50.0%</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+</body>
+</html>

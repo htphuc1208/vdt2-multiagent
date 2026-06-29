@@ -1,0 +1,41 @@
+{
+  "files": {
+    "bundle_index_html": "index.html",
+    "defense_qa_markdown": "DEFENSE_QA.md",
+    "incident_report_html": "incident_report.html",
+    "incident_report_text": "incident_report.txt",
+    "method_card_markdown": "METHOD_CARD.md",
+    "planner_distill_jsonl": "planner_distill.jsonl",
+    "scientific_paper_latex": "TELCO_MARCO_PAPER.tex",
+    "sota_ablation_json": "sota_ablation.json",
+    "sota_claims_markdown": "SOTA_CLAIMS.md",
+    "sota_defense_card_markdown": "SOTA_DEFENSE_CARD.md",
+    "sota_readiness_json": "sota_readiness.json"
+  },
+  "incident": {
+    "accepted": true,
+    "correct_fault_class": true,
+    "correct_root": true,
+    "incident_id": "INC-2824",
+    "scenario": 8,
+    "seed": 42,
+    "title": "Core DNS resolution failure"
+  },
+  "llm": {
+    "model": "deterministic",
+    "provider": "mock",
+    "samples": 1
+  },
+  "reproduce": {
+    "single_incident": "python3 -m telco_marco.cli run --scenario 8 --seed 42 --html incident_report.html",
+    "sota_ablation": "python3 -m telco_marco.cli evaluate-sota-ablation --trials 6 --seed 42 --output sota_ablation.json",
+    "sota_readiness": "python3 -m telco_marco.cli evaluate-sota-readiness --trials 3 --seed 42 --output sota_readiness.json"
+  },
+  "schema": "telco-marco-demo-bundle-v1",
+  "summary": {
+    "distill_records": 3,
+    "llm_active_count": 1,
+    "llm_fallback_count": 9,
+    "readiness_score": 1.0
+  }
+}

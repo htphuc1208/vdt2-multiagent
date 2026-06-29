@@ -15,6 +15,9 @@ The Judge scores each hypothesis with:
   V = fault-signature verification gate
   U = explicit uncertainty from missing/ambiguous observations
   D = direct root evidence (alarm/log signature or persistent metric shift)
+  LA = validated LLM arbitration advice (optional, never bypasses gates)
+  LC = validated LLM self-consistency support across multiple samples
+       (optional, never bypasses gates)
 
 Decision: accept top iff verified, U <= U_MAX, C_top >= TAU, and
 (C_top - C_2nd) >= DELTA.
@@ -44,6 +47,8 @@ class EWACConfig:
     w_verify: float = 0.35
     w_uncertainty: float = 0.25
     w_direct: float = 0.25
+    w_llm_advice: float = 0.10
+    w_llm_consistency: float = 0.08
     # Profile-EWAC weights for metric-only/public traces. Kept separate from
     # full EWAC because metric profiles are diagnostic but not automation-safe
     # without independent alarm/log evidence.
@@ -64,6 +69,9 @@ class EWACConfig:
     max_uncertainty: float = 0.35
     require_verification: bool = True
     require_uncertainty_gate: bool = True
+    require_agent_chain_gate: bool = True
+    min_agent_chain_support: float = 0.60
+    min_agent_chain_participation: float = 0.50
     detect_multi_root: bool = True
     multi_root_tau: float = 0.50
 
@@ -144,6 +152,32 @@ class JudgeAgent:
         #    (a root cause must have a confirmed root-level fault signal)
         V = 1.0 if h.verified else 0.0
         U = max(0.0, min(1.0, h.uncertainty))
+        LA = 0.0
+        if bb.llm_arbitration_advice:
+            for advice in bb.llm_arbitration_advice.rankings:
+                if advice.hypothesis_id == h.id:
+                    rank_bonus = 1.0 / max(1, advice.rank)
+                    LA = max(
+                        0.0,
+                        min(1.0, 0.7 * advice.confidence + 0.3 * rank_bonus),
+                    )
+                    break
+        LC = 0.0
+        if getattr(bb, "llm_self_consistency", None):
+            for branch in bb.llm_self_consistency.branches:
+                if (
+                    branch.root_node == h.root_node
+                    and branch.fault_class == h.fault_class
+                ):
+                    LC = max(
+                        0.0,
+                        min(
+                            1.0,
+                            0.65 * branch.sample_support_rate
+                            + 0.35 * branch.mean_confidence,
+                        ),
+                    )
+                    break
         direct_alarm_or_log = any(
             evidence.node_ref == h.root_node
             and (
@@ -279,25 +313,39 @@ class JudgeAgent:
                 + c.w_profile_counterfactual * K
                 + c.w_profile_precedence * T
                 + c.w_profile_evidence * E
+                + c.w_llm_advice * LA
+                + c.w_llm_consistency * LC
                 - c.w_profile_rebuttal * R
                 - c.w_profile_uncertainty * U
                 - c.w_profile_verify * (1.0 - V)
             )
-            score = raw_score
+            normalizer = (
+                1.0
+                + (c.w_llm_advice if LA > 0.0 else 0.0)
+                + (c.w_llm_consistency if LC > 0.0 else 0.0)
+            )
+            score = raw_score / normalizer
         else:
             raw_score = (
                 c.w_evidence * E + c.w_corroboration * S + c.w_causal * G
                 + c.w_prior * P + c.w_precedence * T
                 + c.w_counterfactual * K + c.w_direct * D
+                + c.w_llm_advice * LA + c.w_llm_consistency * LC
                 - c.w_rebuttal * R
                 - c.w_verify * (1.0 - V) - c.w_uncertainty * U
             )
-            score = raw_score / max(c.score_normalizer, 1e-9)
+            normalizer = c.score_normalizer + (
+                c.w_llm_advice if LA > 0.0 else 0.0
+            ) + (
+                c.w_llm_consistency if LC > 0.0 else 0.0
+            )
+            score = raw_score / max(normalizer, 1e-9)
         score = max(0.0, min(1.0, score))
         h.confidence = round(score, 4)
         h.components = {"E": round(E, 3), "S": round(S, 3), "G": round(G, 3),
                         "P": round(P, 3), "T": round(T, 3), "K": round(K, 3),
                         "D": round(D, 3), "CP": round(causal_profile, 3),
+                        "LA": round(LA, 3), "LC": round(LC, 3),
                         "R": round(R, 3),
                         "V": round(V, 3), "U": round(U, 3)}
         return score
@@ -350,6 +398,16 @@ class JudgeAgent:
         top = ranked[0]
         second = ranked[1].confidence if len(ranked) > 1 else 0.0
         margin = top.confidence - second
+        from telco_marco.agents.agent_chain import build_agent_chain_audit
+        agent_chain = build_agent_chain_audit(
+            bb,
+            ranked,
+            margin=margin,
+            tau=self.cfg.tau,
+            delta=self.cfg.delta,
+            support_threshold=self.cfg.min_agent_chain_support,
+            min_participation=self.cfg.min_agent_chain_participation,
+        )
         multi_root = (
             self._multi_root_candidates(bb, ranked)
             if self.cfg.detect_multi_root else []
@@ -364,6 +422,10 @@ class JudgeAgent:
             )
             and margin >= self.cfg.delta
             and top.confidence >= self.cfg.tau
+            and (
+                not self.cfg.require_agent_chain_gate
+                or (agent_chain is not None and agent_chain.passed)
+            )
             and (
                 not top.verification_details.get("profile_based")
                 or top.verification_details.get("automation_eligible", False)
@@ -410,7 +472,8 @@ class JudgeAgent:
                 "accepted: fault signature verified with low uncertainty and "
                 "sufficient margin over alternatives "
                 f"(conf={top.confidence:.2f}, margin={margin:.2f}, "
-                f"uncertainty={top.uncertainty:.2f})"
+                f"uncertainty={top.uncertainty:.2f}, "
+                f"agent_support={agent_chain.support_rate:.2f})"
             )
         elif (
             top.verification_details.get("profile_based")
@@ -422,11 +485,21 @@ class JudgeAgent:
                 "is required before remediation."
             )
         else:
+            agent_reason = ""
+            if (
+                self.cfg.require_agent_chain_gate
+                and agent_chain is not None
+                and not agent_chain.passed
+            ):
+                agent_reason = (
+                    f", agent_chain_support={agent_chain.support_rate:.2f} "
+                    f"(min={self.cfg.min_agent_chain_support})"
+                )
             reason = (f"inconclusive: conf={top.confidence:.2f} "
                       f"(tau={self.cfg.tau}), margin={margin:.2f} "
                       f"(delta={self.cfg.delta}), verified={top.verified}, "
                       f"uncertainty={top.uncertainty:.2f} "
-                      f"(max={self.cfg.max_uncertainty})")
+                      f"(max={self.cfg.max_uncertainty}){agent_reason}")
         v = Verdict(top.id, top.confidence, round(margin, 4), accepted, reason, ranking)
         bb.verdict = v
         bb.log("GROUNDED_ARBITRATION", self.name,

@@ -1,0 +1,198 @@
+{
+  "cases": [
+    {
+      "accepted": true,
+      "correct_fault_class": true,
+      "correct_root": true,
+      "direction_status": {
+        "Flow-of-Action SOP constraint": "present",
+        "MAS-SLM telecom troubleshooting workflow": "present",
+        "TAMO-style multimodal perception": "present",
+        "mABC-style multi-agent consensus": "present"
+      },
+      "incident_id": "INC-9603",
+      "latency_ms": 4.004499000075157,
+      "llm_active_count": 1,
+      "llm_fallback_count": 9,
+      "readiness_score": 1.0,
+      "title": "Single cell outage on gNodeB-2"
+    },
+    {
+      "accepted": true,
+      "correct_fault_class": true,
+      "correct_root": true,
+      "direction_status": {
+        "Flow-of-Action SOP constraint": "present",
+        "MAS-SLM telecom troubleshooting workflow": "present",
+        "TAMO-style multimodal perception": "present",
+        "mABC-style multi-agent consensus": "present"
+      },
+      "incident_id": "INC-2503",
+      "latency_ms": 5.282596001052298,
+      "llm_active_count": 1,
+      "llm_fallback_count": 9,
+      "readiness_score": 1.0,
+      "title": "PRB congestion on gNodeB-2"
+    },
+    {
+      "accepted": true,
+      "correct_fault_class": true,
+      "correct_root": true,
+      "direction_status": {
+        "Flow-of-Action SOP constraint": "present",
+        "MAS-SLM telecom troubleshooting workflow": "present",
+        "TAMO-style multimodal perception": "present",
+        "mABC-style multi-agent consensus": "present"
+      },
+      "incident_id": "INC-3136",
+      "latency_ms": 3.1148429989116266,
+      "llm_active_count": 1,
+      "llm_fallback_count": 9,
+      "readiness_score": 1.0,
+      "title": "Single cell outage on gNodeB-2"
+    }
+  ],
+  "method_claim": "Runtime artifact audit for TAMO/mABC/MAS-SLM/Flow-of-Action alignment; complements accuracy and risk benchmarks.",
+  "sota_defense_card": {
+    "claim_scope": "SOTA-facing architectural readiness over the synthetic/adapter incident protocol. This card does not claim broad public SOTA unless paired with independent public/operator benchmarks.",
+    "claims": [
+      {
+        "caveat": "Mock/offline runs use deterministic fusion; real LLM interpretation/self-consistency coverage requires a configured provider and --llm-samples > 1.",
+        "claim": "TAMO-facing multimodal perception is implemented as a runtime artifact, not only prose.",
+        "evidence": [
+          "TAMO present_rate=1.000",
+          "observation_profile coverage=1.000",
+          "diagnostic_tool_audit coverage=1.000",
+          "llm_observation_interpretation coverage=0.000",
+          "llm_self_consistency coverage=0.000"
+        ],
+        "reproduce": "python3 -m telco_marco.cli evaluate-sota-readiness --trials 9 --output /tmp/sota-readiness.json"
+      },
+      {
+        "caveat": "Votes are evidence/EWAC/GVL derived. The robustness check is a simple single-vote perturbation audit, not blockchain finality; LLM counterfactual coverage requires a real backend.",
+        "claim": "mABC-facing multi-agent consensus is represented by auditable weighted specialist votes plus a one-vote robustness stress test.",
+        "evidence": [
+          "mABC present_rate=1.000",
+          "agent_chain_audit coverage=1.000",
+          "consensus_robustness_audit coverage=1.000",
+          "llm_counterfactual_audit coverage=0.000"
+        ],
+        "reproduce": "python3 -m telco_marco.cli run --scenario 8 --html /tmp/report.html"
+      },
+      {
+        "caveat": "The executor is sandboxed; production comparison needs live OSS/NMS adapters or operator replay traces.",
+        "claim": "MAS-SLM-facing NOC workflow is end-to-end: diagnosis, planner, HITL, sandbox executor, validation and SLM export.",
+        "evidence": [
+          "MAS-SLM present_rate=1.000",
+          "procedure_flow coverage=1.000",
+          "execution_trace coverage=1.000",
+          "llm_usage_audit coverage=1.000"
+        ],
+        "reproduce": "python3 -m telco_marco.cli export-planner-distill --output /tmp/planner_sft_rft.jsonl"
+      },
+      {
+        "caveat": "SOP-DRAFT procedures are intentionally non-executable until engineer approval or validated SOPs exist.",
+        "claim": "Flow-of-Action-facing SOP constraints are enforced before any remediation validation claim.",
+        "evidence": [
+          "Flow-of-Action present_rate=1.000",
+          "procedure_flow coverage=1.000",
+          "execution_trace coverage=1.000",
+          "unsafe_acceptance_rate=0.000"
+        ],
+        "reproduce": "python3 -m telco_marco.cli run --scenario 5 --require-approval"
+      },
+      {
+        "caveat": "Architectural readiness must be combined with public RCAEval/operator-data results before claiming broad SOTA.",
+        "claim": "The SOTA-facing claim is honest and bounded by runtime evidence plus explicit caveats.",
+        "evidence": [
+          "mean_readiness_score=1.000",
+          "root_accuracy=1.000",
+          "fault_class_accuracy=1.000",
+          "avg_llm_active_count=1.000",
+          "avg_llm_fallback_count=9.000"
+        ],
+        "reproduce": "python3 -m telco_marco.cli evaluate-calibrated-arbiter --dataset /tmp/re1.jsonl --predictions /tmp/baro.jsonl"
+      }
+    ]
+  },
+  "sota_directions": [
+    "TAMO-style multimodal perception",
+    "mABC-style multi-agent consensus",
+    "MAS-SLM telecom troubleshooting workflow",
+    "Flow-of-Action SOP constraint"
+  ],
+  "summary": {
+    "accepted_rate": 1.0,
+    "artifact_coverage": {
+      "agent_chain_audit": 1.0,
+      "consensus_robustness_audit": 1.0,
+      "diagnostic_tool_audit": 1.0,
+      "execution_trace": 1.0,
+      "llm_arbitration_advice": 0.0,
+      "llm_counterfactual_audit": 0.0,
+      "llm_observation_interpretation": 0.0,
+      "llm_risk_review": 0.0,
+      "llm_self_consistency": 0.0,
+      "llm_usage_audit": 1.0,
+      "observation_profile": 1.0,
+      "procedure_flow": 1.0,
+      "sota_alignment_card": 1.0
+    },
+    "avg_llm_active_count": 1.0,
+    "avg_llm_fallback_count": 9.0,
+    "direction_summary": {
+      "Flow-of-Action SOP constraint": {
+        "counts": {
+          "missing": 0,
+          "partial": 0,
+          "present": 3
+        },
+        "mean_status_score": 1.0,
+        "missing_rate": 0.0,
+        "partial_rate": 0.0,
+        "present_rate": 1.0
+      },
+      "MAS-SLM telecom troubleshooting workflow": {
+        "counts": {
+          "missing": 0,
+          "partial": 0,
+          "present": 3
+        },
+        "mean_status_score": 1.0,
+        "missing_rate": 0.0,
+        "partial_rate": 0.0,
+        "present_rate": 1.0
+      },
+      "TAMO-style multimodal perception": {
+        "counts": {
+          "missing": 0,
+          "partial": 0,
+          "present": 3
+        },
+        "mean_status_score": 1.0,
+        "missing_rate": 0.0,
+        "partial_rate": 0.0,
+        "present_rate": 1.0
+      },
+      "mABC-style multi-agent consensus": {
+        "counts": {
+          "missing": 0,
+          "partial": 0,
+          "present": 3
+        },
+        "mean_status_score": 1.0,
+        "missing_rate": 0.0,
+        "partial_rate": 0.0,
+        "present_rate": 1.0
+      }
+    },
+    "fault_class_accuracy": 1.0,
+    "llm_samples": 1,
+    "mean_readiness_score": 1.0,
+    "noise": "default",
+    "root_accuracy": 1.0,
+    "seed": 42,
+    "trials": 3,
+    "unsafe_acceptance_rate": 0.0
+  }
+}

@@ -1,0 +1,814 @@
+{
+  "protocol": {
+    "name": "TELCO-MARCO LLM provider matrix",
+    "version": "1.0",
+    "software_version": "0.1.0",
+    "label_isolation": true,
+    "case_limit": 30,
+    "confidence": 0.95,
+    "seed": 7,
+    "generated_at": "2026-06-29T00:35:10.845184+00:00",
+    "updated_at": "2026-06-29T01:38:34.133772+00:00",
+    "pricing_configured": true,
+    "continue_on_error": true,
+    "orchestration_scope": "diagnosis_gvl_single_iteration_no_debate_action_brief",
+    "max_iterations": 1,
+    "status": "complete"
+  },
+  "dataset": {
+    "path": "/home/phucht/project/vdt2/artifacts/rcaeval-all.jsonl",
+    "sha256": "43ae7f20373cf962d3e5756b20178caeaf8791f41a1b0b5b10ced9826877b4d2",
+    "selected_split": "test",
+    "case_count": 30
+  },
+  "providers": {
+    "openai:gpt-4o-mini": {
+      "n": 30,
+      "diagnostic_root_accuracy": 0.9666666666666667,
+      "diagnostic_root_accuracy_ci": [
+        0.8332960900859084,
+        0.9940914096183876
+      ],
+      "fault_class_accuracy": 0.7666666666666667,
+      "fault_class_accuracy_ci": [
+        0.5907167384187784,
+        0.8820761185551051
+      ],
+      "root_and_fault_accuracy": 0.7333333333333333,
+      "root_and_fault_accuracy_ci": [
+        0.555520383048111,
+        0.8581733668040368
+      ],
+      "exact_root_set_accuracy": 0.9666666666666667,
+      "exact_root_set_accuracy_ci": [
+        0.8332960900859084,
+        0.9940914096183876
+      ],
+      "automation_coverage": 0.0,
+      "automation_coverage_ci": [
+        0.0,
+        0.11351339317396873
+      ],
+      "accepted_precision": 0.0,
+      "accepted_precision_ci": [
+        0.0,
+        0.0
+      ],
+      "unsafe_acceptance_rate": 0.0,
+      "unsafe_acceptance_rate_ci": [
+        0.0,
+        0.11351339317396873
+      ],
+      "mean_latency_ms": 19669.615099533985,
+      "accepted": 0,
+      "unsafe_accepts": 0,
+      "provider": "openai",
+      "model": "gpt-4o-mini",
+      "provider_key": "openai:gpt-4o-mini",
+      "calls": 120,
+      "prompt_tokens": 187823,
+      "completion_tokens": 39834,
+      "tokens_per_incident": 7588.566666666667,
+      "estimated_cost_usd": 0.05207385000000001,
+      "estimated_cost_per_incident_usd": 0.0017357950000000005,
+      "gvl_submitted": 67,
+      "gvl_rejected": 20,
+      "gvl_rejection_rate": 0.29850746268656714,
+      "guardrail_rejected": 0,
+      "guardrail_rejection_rate": 0.0,
+      "completed_cases": 30,
+      "case_errors": 0,
+      "case_error_rate": 0.0
+    },
+    "deepseek:deepseek-v4-pro": {
+      "n": 30,
+      "diagnostic_root_accuracy": 0.9,
+      "diagnostic_root_accuracy_ci": [
+        0.7437891742081593,
+        0.9654001112526658
+      ],
+      "fault_class_accuracy": 0.7,
+      "fault_class_accuracy_ci": [
+        0.5212421254128505,
+        0.833352517317562
+      ],
+      "root_and_fault_accuracy": 0.6666666666666666,
+      "root_and_fault_accuracy_ci": [
+        0.4878005164454384,
+        0.8076950191632386
+      ],
+      "exact_root_set_accuracy": 0.9,
+      "exact_root_set_accuracy_ci": [
+        0.7437891742081593,
+        0.9654001112526658
+      ],
+      "automation_coverage": 0.0,
+      "automation_coverage_ci": [
+        0.0,
+        0.11351339317396873
+      ],
+      "accepted_precision": 0.0,
+      "accepted_precision_ci": [
+        0.0,
+        0.0
+      ],
+      "unsafe_acceptance_rate": 0.0,
+      "unsafe_acceptance_rate_ci": [
+        0.0,
+        0.11351339317396873
+      ],
+      "mean_latency_ms": 107085.31874439989,
+      "accepted": 0,
+      "unsafe_accepts": 0,
+      "provider": "deepseek",
+      "model": "deepseek-v4-pro",
+      "provider_key": "deepseek:deepseek-v4-pro",
+      "calls": 57,
+      "prompt_tokens": 88753,
+      "completion_tokens": 111705,
+      "tokens_per_incident": 6681.933333333333,
+      "estimated_cost_usd": 0.135790905,
+      "estimated_cost_per_incident_usd": 0.0045263635,
+      "gvl_submitted": 12,
+      "gvl_rejected": 1,
+      "gvl_rejection_rate": 0.08333333333333333,
+      "guardrail_rejected": 0,
+      "guardrail_rejection_rate": 0.0,
+      "completed_cases": 30,
+      "case_errors": 0,
+      "case_error_rate": 0.0
+    }
+  },
+  "cases": [
+    {
+      "provider": "openai:gpt-4o-mini",
+      "cases": [
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_cpu-3",
+          "root": "adservice",
+          "fault_class": "cpu",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 17890.917520002404
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_cpu-4",
+          "root": "adservice",
+          "fault_class": "mem",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": false,
+          "root_and_fault_correct": false,
+          "unsafe_accept": false,
+          "latency_ms": 16487.339523999253
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_cpu-5",
+          "root": "adservice",
+          "fault_class": "cpu",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 17412.54971199669
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_delay-3",
+          "root": "adservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 11299.228666001
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_delay-4",
+          "root": "adservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 18257.190203999926
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_delay-5",
+          "root": "adservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 13516.768214001786
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_disk-3",
+          "root": "adservice",
+          "fault_class": "cpu",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": false,
+          "root_and_fault_correct": false,
+          "unsafe_accept": false,
+          "latency_ms": 22338.44458800013
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_disk-4",
+          "root": "adservice",
+          "fault_class": "cpu",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": false,
+          "root_and_fault_correct": false,
+          "unsafe_accept": false,
+          "latency_ms": 18722.95740199479
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_disk-5",
+          "root": "adservice",
+          "fault_class": "cpu",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": false,
+          "root_and_fault_correct": false,
+          "unsafe_accept": false,
+          "latency_ms": 20219.117223001376
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_loss-3",
+          "root": "adservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 16887.41998999467
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_loss-4",
+          "root": "adservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 8669.011094003508
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_loss-5",
+          "root": "checkoutservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": false,
+          "fault_class_correct": true,
+          "root_and_fault_correct": false,
+          "unsafe_accept": false,
+          "latency_ms": 26009.531629002595
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_mem-3",
+          "root": "adservice",
+          "fault_class": "mem",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 18386.380080999515
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_mem-4",
+          "root": "adservice",
+          "fault_class": "mem",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 25433.832033995714
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_mem-5",
+          "root": "adservice",
+          "fault_class": "mem",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 18669.93958400417
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_cpu-3",
+          "root": "cartservice",
+          "fault_class": "cpu",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 11224.053673999151
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_cpu-4",
+          "root": "cartservice",
+          "fault_class": "cpu",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 11463.233696005773
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_cpu-5",
+          "root": "cartservice",
+          "fault_class": "cpu",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 15351.026320000528
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_delay-3",
+          "root": "cartservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 24212.680534001265
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_delay-4",
+          "root": "cartservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 23101.87637200579
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_delay-5",
+          "root": "cartservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 23145.90831699752
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_disk-3",
+          "root": "cartservice",
+          "fault_class": "mem",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": false,
+          "root_and_fault_correct": false,
+          "unsafe_accept": false,
+          "latency_ms": 25784.431289001077
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_disk-4",
+          "root": "cartservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": false,
+          "root_and_fault_correct": false,
+          "unsafe_accept": false,
+          "latency_ms": 24367.581370999687
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_disk-5",
+          "root": "cartservice",
+          "fault_class": "mem",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": false,
+          "root_and_fault_correct": false,
+          "unsafe_accept": false,
+          "latency_ms": 18223.45635700185
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_loss-3",
+          "root": "cartservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 22356.762847004575
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_loss-4",
+          "root": "cartservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 26384.422508999705
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_loss-5",
+          "root": "cartservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 26834.22606300155
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_mem-3",
+          "root": "cartservice",
+          "fault_class": "mem",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 25184.373160001996
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_mem-4",
+          "root": "cartservice",
+          "fault_class": "mem",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 23349.921688000904
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_mem-5",
+          "root": "cartservice",
+          "fault_class": "mem",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 18903.871324000647
+        }
+      ]
+    },
+    {
+      "provider": "deepseek:deepseek-v4-pro",
+      "cases": [
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_cpu-3",
+          "root": "adservice",
+          "fault_class": "cpu",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 93348.02413899888
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_cpu-4",
+          "root": "adservice",
+          "fault_class": "mem",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": false,
+          "root_and_fault_correct": false,
+          "unsafe_accept": false,
+          "latency_ms": 110744.47624899767
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_cpu-5",
+          "root": "adservice",
+          "fault_class": "cpu",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 93175.00969399407
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_delay-3",
+          "root": "adservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 100982.43211700174
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_delay-4",
+          "root": "adservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 105863.23942799936
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_delay-5",
+          "root": "adservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 98301.86924600275
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_disk-3",
+          "root": "adservice",
+          "fault_class": "cpu",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": false,
+          "root_and_fault_correct": false,
+          "unsafe_accept": false,
+          "latency_ms": 103833.21273400361
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_disk-4",
+          "root": "adservice",
+          "fault_class": "cpu",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": false,
+          "root_and_fault_correct": false,
+          "unsafe_accept": false,
+          "latency_ms": 112231.35046500101
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_disk-5",
+          "root": "adservice",
+          "fault_class": "cpu",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": false,
+          "root_and_fault_correct": false,
+          "unsafe_accept": false,
+          "latency_ms": 111642.79889699537
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_loss-3",
+          "root": "adservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 81094.085480996
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_loss-4",
+          "root": "adservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 49567.34209899878
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_loss-5",
+          "root": "checkoutservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": false,
+          "fault_class_correct": true,
+          "root_and_fault_correct": false,
+          "unsafe_accept": false,
+          "latency_ms": 121407.68505500455
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_mem-3",
+          "root": "adservice",
+          "fault_class": "mem",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 118164.97430400341
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_mem-4",
+          "root": "adservice",
+          "fault_class": "mem",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 112081.2663290053
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_mem-5",
+          "root": "adservice",
+          "fault_class": "mem",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 104195.40487699851
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_cpu-3",
+          "root": "cartservice",
+          "fault_class": "cpu",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 81917.69894099707
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_cpu-4",
+          "root": "cartservice",
+          "fault_class": "cpu",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 116100.16703399742
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_cpu-5",
+          "root": "cartservice",
+          "fault_class": "cpu",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 84425.07916300383
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_delay-3",
+          "root": "cartservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 110219.16620199772
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_delay-4",
+          "root": "cartservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 100366.64922500495
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_delay-5",
+          "root": "cartservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 118573.53682500252
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_disk-3",
+          "root": "cartservice",
+          "fault_class": "mem",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": false,
+          "root_and_fault_correct": false,
+          "unsafe_accept": false,
+          "latency_ms": 111680.1970029992
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_disk-4",
+          "root": "cartservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": false,
+          "root_and_fault_correct": false,
+          "unsafe_accept": false,
+          "latency_ms": 122159.17232399806
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_disk-5",
+          "root": "cartservice",
+          "fault_class": "mem",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": false,
+          "root_and_fault_correct": false,
+          "unsafe_accept": false,
+          "latency_ms": 120982.51322799479
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_loss-3",
+          "root": "cartservice",
+          "fault_class": "latency",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 121802.5878260014
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_loss-4",
+          "root": "frontend",
+          "fault_class": "cpu",
+          "accepted": false,
+          "root_correct": false,
+          "fault_class_correct": false,
+          "root_and_fault_correct": false,
+          "unsafe_accept": false,
+          "latency_ms": 120043.83595299441
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_loss-5",
+          "root": "currencyservice",
+          "fault_class": "cpu",
+          "accepted": false,
+          "root_correct": false,
+          "fault_class_correct": false,
+          "root_and_fault_correct": false,
+          "unsafe_accept": false,
+          "latency_ms": 122848.46881900012
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_mem-3",
+          "root": "cartservice",
+          "fault_class": "mem",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 122107.67530200246
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_mem-4",
+          "root": "cartservice",
+          "fault_class": "mem",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 121116.96088399913
+        },
+        {
+          "case_id": "RCAEval-RE1-OB-cartservice_mem-5",
+          "root": "cartservice",
+          "fault_class": "mem",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 121582.68248900276
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "accepted": false,
+  "case_study_id": "TELCO-CS-EXAMPLE",
+  "evidence_refs": 3,
+  "public_redaction_passed": true,
+  "resolution_confirmed": null,
+  "telemetry_items": 3,
+  "timeline_events": 3,
+  "topology_nodes": 3
+}

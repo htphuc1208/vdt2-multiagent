@@ -1,0 +1,20 @@
+{
+  "rcaeval_source": "/tmp/RCAEval",
+  "rcaeval_commit": "5e96b700445bfb5c599e505ecf37d53bf847bbeb",
+  "benchmark_sha256": "43ae7f20373cf962d3e5756b20178caeaf8791f41a1b0b5b10ced9826877b4d2",
+  "split": "test",
+  "case_count": 1,
+  "methods": [
+    "circa"
+  ],
+  "length_minutes": 20,
+  "workers": 1,
+  "shared_pc_graph": true,
+  "elapsed_seconds": 17.871590721000757,
+  "failures": [
+    {
+      "case_id": "RCAEval-RE1-OB-adservice_cpu-3",
+      "error": "IndexError('list index out of range')"
+    }
+  ]
+}

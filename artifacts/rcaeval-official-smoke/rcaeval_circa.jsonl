@@ -1,0 +1,4 @@
+{"accepted": true, "case_id": "RCAEval-RE1-OB-adservice_cpu-3", "confidence": 0.0, "fault_class": "cpu", "latency_ms": 2033.8136679965828, "method": "rcaeval_circa", "root": "adservice", "roots": ["adservice"]}
+{"accepted": true, "case_id": "RCAEval-RE1-OB-adservice_cpu-4", "confidence": 0.0, "fault_class": "cpu", "latency_ms": 5999.957426000037, "method": "rcaeval_circa", "root": "adservice", "roots": ["adservice"]}
+{"accepted": true, "case_id": "RCAEval-RE1-OB-adservice_cpu-5", "confidence": 0.0, "fault_class": "mem", "latency_ms": 4654.669257997739, "method": "rcaeval_circa", "root": "paymentservice", "roots": ["paymentservice"]}
+{"accepted": true, "case_id": "RCAEval-RE1-OB-adservice_delay-3", "confidence": 0.0, "fault_class": "latency", "latency_ms": 2261.288076002529, "method": "rcaeval_circa", "root": "adservice", "roots": ["adservice"]}

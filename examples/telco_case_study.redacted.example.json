@@ -1,0 +1,79 @@
+{
+  "case_study_id": "TELCO-CS-EXAMPLE",
+  "redaction": {
+    "anonymous": true,
+    "raw_data_committed": false,
+    "method": "stable aliases, bucketed timestamps, bucketed values"
+  },
+  "timeline": [
+    {
+      "time": "T+00m",
+      "event": "Major alarm storm opened in anonymized region",
+      "evidence_refs": ["EV-001"]
+    },
+    {
+      "time": "T+07m",
+      "event": "Telemetry request asked for adjacent transport and core counters",
+      "evidence_refs": ["EV-002"]
+    },
+    {
+      "time": "T+21m",
+      "event": "Recovery confirmed by bucketed availability signal",
+      "evidence_refs": ["EV-003"]
+    }
+  ],
+  "topology": {
+    "nodes": [
+      {"id": "ANON-RAN-1", "domain": "ran", "role": "access"},
+      {"id": "ANON-CORE-1", "domain": "core", "role": "gateway"},
+      {"id": "ANON-TRANSPORT-1", "domain": "transport", "role": "aggregation"}
+    ],
+    "edges": [
+      {"from": "ANON-RAN-1", "to": "ANON-TRANSPORT-1", "type": "depends_on"},
+      {"from": "ANON-TRANSPORT-1", "to": "ANON-CORE-1", "type": "depends_on"}
+    ]
+  },
+  "telemetry": [
+    {
+      "id": "EV-001",
+      "type": "alarm",
+      "node": "ANON-RAN-1",
+      "time": "T+00m",
+      "value_summary": "severity bucket P1, count bucket 20-50",
+      "redacted": true
+    },
+    {
+      "id": "EV-002",
+      "type": "kpi",
+      "node": "ANON-TRANSPORT-1",
+      "time": "T+07m",
+      "value_summary": "loss bucket high, latency bucket elevated",
+      "redacted": true
+    },
+    {
+      "id": "EV-003",
+      "type": "kpi",
+      "node": "ANON-RAN-1",
+      "time": "T+21m",
+      "value_summary": "availability bucket normal, alarm bucket cleared",
+      "redacted": true
+    }
+  ],
+  "verdict": {
+    "root_top1": "ANON-TRANSPORT-1",
+    "root_top3": ["ANON-TRANSPORT-1", "ANON-RAN-1", "ANON-CORE-1"],
+    "fault_class": "transport_degradation",
+    "accepted": false,
+    "evidence_refs": ["EV-001", "EV-002"]
+  },
+  "operator_outcome": {
+    "resolution_confirmed": null,
+    "sop_or_hitl_outcome": "example only; private confirmation required"
+  },
+  "bounded_metrics": {
+    "root_top1_correct": null,
+    "root_top3_contains": null,
+    "evidence_validity": null,
+    "telemetry_request_usefulness": null
+  }
+}

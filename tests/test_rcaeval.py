@@ -1,5 +1,6 @@
 import csv
 import json
+from pathlib import Path
 
 from telco_marco.benchmark import (
     _inference_view,
@@ -17,13 +18,16 @@ from telco_marco.core.orchestrator import EDGAROrchestrator
 from telco_marco.data.generator import Incident, KpiPoint
 from telco_marco.data.rcaeval import (
     _baro_score,
+    _case_identity,
     baro_prediction_records,
     build_online_boutique_topology,
     build_sock_shop_topology,
     build_train_ticket_topology,
+    load_multisource_case,
     load_re1_case,
     load_re1_dataset,
     load_re1_ob_case,
+    load_rcaeval_dataset,
 )
 from telco_marco.benchmark import BenchmarkCase
 from telco_marco.llm.backend import MockLLM
@@ -116,6 +120,87 @@ def _write_re1_tt_case(root):
     return case_dir
 
 
+def _write_multisource_case(root, system="RE2-OB", name="RE2_adservice_cpu_1"):
+    case_dir = root / system / name
+    case_dir.mkdir(parents=True)
+    (case_dir / "inject_time.txt").write_text("30\n")
+    rows = []
+    for t in range(60):
+        post = t >= 30
+        rows.append({
+            "time": t,
+            "adservice_cpu": (75.0 if post else 10.0) + (t % 3) * 0.1,
+            "frontend_latency-90": (20.0 if post else 10.0) + (t % 2) * 0.1,
+        })
+    (case_dir / "metrics.json").write_text(json.dumps(rows))
+    with (case_dir / "logs.csv").open("w", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=["time", "service", "level", "message"],
+        )
+        writer.writeheader()
+        writer.writerow({
+            "time": "31",
+            "service": "adservice",
+            "level": "ERROR",
+            "message": "cpu saturation after injection",
+        })
+    with (case_dir / "traces.csv").open("w", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=["time", "service", "operation", "status", "duration"],
+        )
+        writer.writeheader()
+        writer.writerow({
+            "time": "32",
+            "service": "frontend",
+            "operation": "GET /",
+            "status": "500",
+            "duration": "120",
+        })
+    return case_dir
+
+
+def _write_zenodo_multisource_case(root):
+    case_dir = root / "RE2-OB" / "emailservice_cpu" / "1"
+    case_dir.mkdir(parents=True)
+    (case_dir / "inject_time.txt").write_text("30\n")
+    rows = []
+    log_rows = []
+    trace_rows = []
+    for t in range(60):
+        post = t >= 30
+        rows.append({
+            "time": t,
+            "emailservice_cpu": (80.0 if post else 10.0) + (t % 3) * 0.1,
+            "emailservice_socket": 4.0 + (t % 2) * 0.1,
+            "frontend_latency-90": 10.0 + (t % 2) * 0.1,
+        })
+        log_rows.append({
+            "time": t,
+            "emailservice_1": (30 if post else 2) + t % 2,
+        })
+        trace_rows.append({
+            "time": t,
+            "emailservice_SendOrderConfirmation": 20 if post else 0,
+        })
+    for name, records in (
+        ("simple_metrics.csv", rows),
+        ("logts.csv", log_rows),
+        ("tracets_err.csv", trace_rows),
+    ):
+        with (case_dir / name).open("w", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(records[0]))
+            writer.writeheader()
+            writer.writerows(records)
+    # The official RE2-OB archive contains one similarly named tutorial folder.
+    # It must not be interpreted as a benchmark case without normalized input.
+    demo = root / "RE2-OB" / "emailservice_cpu" / "multi-source-data"
+    demo.mkdir()
+    (demo / "metrics.csv").write_text("time,raw\n0,1\n")
+    return case_dir
+
+
 def test_rcaeval_import_ignores_median_latency_and_preserves_profile_fields(tmp_path):
     case = load_re1_ob_case(
         _write_re1_ob_case(tmp_path),
@@ -202,6 +287,89 @@ def test_rcaeval_dataset_loader_can_import_multiple_re1_systems(tmp_path):
         "RCAEval-RE1-TT-ts-travel-service_cpu-3",
     } == {case.case_id for case in cases}
     assert ob_case.is_dir()
+
+
+def test_rcaeval_re2_multisource_case_loads_metrics_logs_and_traces(tmp_path):
+    case = load_multisource_case(
+        _write_multisource_case(tmp_path, system="RE2-OB"),
+        system="RE2-OB",
+        normal_window=30,
+        anomaly_window=30,
+    )
+
+    assert case.case_id == "RCAEval-RE2-OB-RE2_adservice_cpu_1"
+    assert case.split == "calibration"
+    assert case.incident.ground_truth_roots == ["adservice"]
+    assert case.incident.ground_truth_fault_class == "cpu"
+    assert case.incident.meta["multi_source"] is True
+    assert case.incident.kpis[0].ne_id == "adservice"
+    assert any(line.ne_id == "adservice" for line in case.incident.logs)
+    assert any("trace" in line.template for line in case.incident.logs)
+    assert case.baro_root == "adservice"
+    assert case.multi_source_baro_root == "adservice"
+
+
+def test_rcaeval_dataset_loader_can_import_re2_and_re3(tmp_path):
+    _write_multisource_case(
+        tmp_path,
+        system="RE2-OB",
+        name="RE2_adservice_cpu_2",
+    )
+    _write_multisource_case(
+        tmp_path,
+        system="RE3-OB",
+        name="RE3_adservice_f1_1",
+    )
+
+    cases = load_rcaeval_dataset(
+        tmp_path,
+        systems=["RE2-OB", "RE3-OB"],
+        normal_window=30,
+        anomaly_window=30,
+    )
+
+    assert {case.incident.meta["rcaeval_system"] for case in cases} == {
+        "RE2-OB",
+        "RE3-OB",
+    }
+    re2 = next(case for case in cases if case.incident.meta["rcaeval_system"] == "RE2-OB")
+    re3 = next(case for case in cases if case.incident.meta["rcaeval_system"] == "RE3-OB")
+    assert re2.split == "test"
+    assert re3.split in {"calibration", "test"}
+    records = baro_prediction_records(cases, method="multi_source_baro_public")
+    assert {record["method"] for record in records} == {"multi_source_baro_public"}
+    assert all(record["root"] == "adservice" for record in records)
+
+
+def test_rcaeval_zenodo_layout_uses_normalized_metrics_and_aggregate_sources(tmp_path):
+    _write_zenodo_multisource_case(tmp_path)
+
+    cases = load_rcaeval_dataset(
+        tmp_path,
+        systems=["RE2-OB"],
+        normal_window=30,
+        anomaly_window=30,
+    )
+
+    assert len(cases) == 1
+    case = cases[0]
+    assert case.case_id == "RCAEval-RE2-OB-emailservice_cpu-1"
+    assert case.incident.meta["metric_source"] == "simple_metrics.csv"
+    assert case.incident.meta["log_aggregate"] is True
+    assert case.incident.meta["trace_aggregates"] == ["tracets_err.csv"]
+    assert case.incident.ground_truth_root == "emailservice"
+    assert case.baro_root == "emailservice"
+    assert any(line.ne_id == "emailservice" for line in case.incident.logs)
+    assert any("trace_error" in line.template for line in case.incident.logs)
+
+
+def test_rcaeval_re3_batch_suffix_is_not_part_of_fault_label():
+    root, fault, instance = _case_identity(
+        Path("RE3-TT/ts-route-service_f3_1/2"),
+        "RE3-TT",
+    )
+
+    assert (root, fault, instance) == ("ts-route-service", "f3", 2)
 
 
 def test_sock_shop_topology_contains_expected_dependency_paths():

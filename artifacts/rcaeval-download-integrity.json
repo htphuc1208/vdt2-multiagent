@@ -1,0 +1,73 @@
+{
+  "checked_at": "2026-06-29",
+  "source": "https://zenodo.org/records/14590730",
+  "source_api": "https://zenodo.org/api/records/14590730",
+  "algorithm": "md5",
+  "all_archives_match": true,
+  "archives": {
+    "RE1-OB.zip": {
+      "bytes": 30966778,
+      "expected": "47cce26ed24140e8974e68f9db2a5e9c",
+      "actual": "47cce26ed24140e8974e68f9db2a5e9c",
+      "match": true
+    },
+    "RE1-SS.zip": {
+      "bytes": 79089075,
+      "expected": "d2b15cbd3bb3cf6ec5f3cc65f7fac225",
+      "actual": "d2b15cbd3bb3cf6ec5f3cc65f7fac225",
+      "match": true
+    },
+    "RE1-TT.zip": {
+      "bytes": 279663965,
+      "expected": "48a26925ce47fd4bcfbedbae4f31475b",
+      "actual": "48a26925ce47fd4bcfbedbae4f31475b",
+      "match": true
+    },
+    "RE2-OB.zip": {
+      "bytes": 1191025569,
+      "expected": "b9e23f8842c404b396ffd2becff15de4",
+      "actual": "b9e23f8842c404b396ffd2becff15de4",
+      "match": true
+    },
+    "RE2-SS.zip": {
+      "bytes": 245629018,
+      "expected": "bd747a8fc7c5be00c613e13fbf9dd74b",
+      "actual": "bd747a8fc7c5be00c613e13fbf9dd74b",
+      "match": true
+    },
+    "RE2-TT.zip": {
+      "bytes": 2801345134,
+      "expected": "a7fbcd1ada406067dcc50771ae398408",
+      "actual": "a7fbcd1ada406067dcc50771ae398408",
+      "match": true
+    },
+    "RE3-OB.zip": {
+      "bytes": 190838064,
+      "expected": "96947589084348f9d12cba370313458e",
+      "actual": "96947589084348f9d12cba370313458e",
+      "match": true
+    },
+    "RE3-SS.zip": {
+      "bytes": 101485651,
+      "expected": "467964eddb2a4fef4d6486c4679e749b",
+      "actual": "467964eddb2a4fef4d6486c4679e749b",
+      "match": true
+    },
+    "RE3-TT.zip": {
+      "bytes": 241715689,
+      "expected": "ae1eb5906fb4d13a16a6a5e58faaf30b",
+      "actual": "ae1eb5906fb4d13a16a6a5e58faaf30b",
+      "match": true
+    }
+  },
+  "import": {
+    "artifact": "artifacts/rcaeval-all.jsonl",
+    "cases": 735,
+    "unique_case_ids": 735,
+    "calibration_cases": 267,
+    "test_cases": 468,
+    "cases_with_kpis": 735,
+    "cases_with_logs_or_traces": 287,
+    "sha256": "43ae7f20373cf962d3e5756b20178caeaf8791f41a1b0b5b10ced9826877b4d2"
+  }
+}

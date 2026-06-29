@@ -6,13 +6,17 @@ from telco_marco.agents.expert_arbiter import ReliabilityArbiterAgent
 from telco_marco.benchmark import (
     BenchmarkDataError,
     PROFILE_RERANKER_METHOD,
+    _fit_fault_class_calibrator,
     _fit_profile_reranker,
     _inject_profile_reranker_predictions,
     _inference_view,
+    _score_prediction,
+    _select_fault_class_feature_order_by_calibration,
     build_synthetic_benchmark_cases,
     incident_to_payload,
     load_benchmark_jsonl,
     run_dataset_benchmark,
+    run_llm_matrix,
     write_benchmark_jsonl,
 )
 from telco_marco.data.adapters import DictAdapter
@@ -66,6 +70,116 @@ def _reranker_case(source, truth_root, ranking):
             },
         },
     }
+
+
+def _fault_case(source, truth_fault, telco_root="svc-a", telco_fault="cpu",
+                baro_root="svc-a", baro_fault="cpu"):
+    return {
+        "source": source,
+        "truth": {
+            "roots": [telco_root],
+            "fault_classes": [truth_fault],
+        },
+        "predictions": {
+            "baro_public": {
+                "root": baro_root,
+                "roots": [baro_root],
+                "fault_class": baro_fault,
+                "confidence": 0.0,
+            },
+            "telco_marco": {
+                "root": telco_root,
+                "roots": [telco_root],
+                "fault_class": telco_fault,
+                "confidence": 0.80,
+            },
+            PROFILE_RERANKER_METHOD: {
+                "root": telco_root,
+                "roots": [telco_root],
+                "fault_class": telco_fault,
+                "confidence": 0.75,
+            },
+        },
+    }
+
+
+def test_fault_class_calibrator_corrects_label_without_changing_root():
+    calibration_cases = [
+        _fault_case("RE1-X", "diskio", telco_fault="cpu", baro_fault="cpu"),
+        _fault_case("RE1-X", "diskio", telco_fault="cpu", baro_fault="cpu"),
+        _fault_case("RE1-X", "cpu", telco_root="svc-b", telco_fault="cpu",
+                    baro_root="svc-b", baro_fault="cpu"),
+    ]
+    candidate_methods = ["baro_public", "telco_marco", PROFILE_RERANKER_METHOD]
+
+    policy = _fit_fault_class_calibrator(
+        calibration_cases,
+        candidate_methods=candidate_methods,
+        min_support=2,
+        reliability_confidence=0.80,
+    )
+    selection = policy.select(
+        _fault_case("RE1-X", "diskio", telco_fault="cpu", baro_fault="cpu"),
+        fallback_fault_class="cpu",
+    )
+
+    assert selection.fault_class == "diskio"
+    assert selection.selected_by != "fallback_selected_expert"
+    assert selection.support >= 2
+
+
+def test_score_prediction_tracks_joint_root_and_fault_correctness():
+    correct = _score_prediction(
+        {
+            "root": "svc-a",
+            "roots": ["svc-a"],
+            "fault_class": "diskio",
+            "accepted": False,
+            "confidence": 0.0,
+            "latency_ms": 0.0,
+        },
+        truth_roots={"svc-a"},
+        truth_fault_classes={"diskio"},
+    )
+    wrong_fault = _score_prediction(
+        {
+            "root": "svc-a",
+            "roots": ["svc-a"],
+            "fault_class": "cpu",
+            "accepted": False,
+            "confidence": 0.0,
+            "latency_ms": 0.0,
+        },
+        truth_roots={"svc-a"},
+        truth_fault_classes={"diskio"},
+    )
+
+    assert correct["root_and_fault_correct"] is True
+    assert wrong_fault["root_correct"] is True
+    assert wrong_fault["fault_class_correct"] is False
+    assert wrong_fault["root_and_fault_correct"] is False
+
+
+def test_fault_class_feature_order_is_ranked_on_calibration_support():
+    calibration_cases = [
+        _fault_case("RE1-X", "diskio", telco_fault="cpu", baro_fault="cpu"),
+        _fault_case("RE1-X", "diskio", telco_fault="cpu", baro_fault="cpu"),
+        _fault_case("RE1-X", "cpu", telco_root="svc-b", telco_fault="cpu",
+                    baro_root="svc-b", baro_fault="cpu"),
+    ]
+    selected = _select_fault_class_feature_order_by_calibration(
+        calibration_cases,
+        candidate_methods=["baro_public", "telco_marco", PROFILE_RERANKER_METHOD],
+        min_support=2,
+        reliability_confidence=0.80,
+    )
+
+    assert selected["selection_method"] == "calibration_support_ranking"
+    assert selected["uses_heldout_test_labels"] is False
+    assert set(selected["selected_feature_order"]) == set(
+        selected["candidate_features"]
+    )
+    assert selected["scores"]
 
 
 def test_profile_reranker_uses_calibration_shortlist_not_test_labels():
@@ -332,6 +446,13 @@ def test_dataset_benchmark_writes_reproducible_statistical_artifact(tmp_path):
     assert persisted["protocol"]["llm_backend"]["provider"] == "mock"
     assert persisted["dataset"]["case_count"] == 6
     assert "diagnostic_root_accuracy_ci" in persisted["metrics"]["telco_marco"]
+    source = next(iter(persisted["dataset"]["source_counts"]))
+    assert set(persisted["metrics_by_source"]) == {source}
+    assert set(persisted["metrics_by_suite"]) == {source}
+    assert (
+        persisted["metrics_by_suite"][source]["telco_marco"]["n"]
+        == persisted["dataset"]["case_count"]
+    )
     comparison = persisted["paired_comparisons_vs_telco_marco"]["single_agent"]
     assert "confidence_interval" in comparison["diagnostic_root_accuracy"]
     assert "mcnemar_exact_p" in comparison["diagnostic_root_accuracy"]
@@ -347,6 +468,113 @@ def test_direct_llm_benchmark_requires_real_backend(tmp_path):
             include_direct_llm=True,
             backend=MockLLM(),
         )
+
+
+def test_dataset_benchmark_can_select_new_baselines(tmp_path):
+    cases = build_synthetic_benchmark_cases(
+        trials=4,
+        seed=17,
+        noise="hard",
+        calibration_fraction=0.0,
+    )
+    path = write_benchmark_jsonl(cases, tmp_path / "fixture.jsonl")
+
+    artifact = run_dataset_benchmark(
+        path,
+        backend=MockLLM(),
+        include_baselines=["pc_causal", "multi_source_baro", "torai"],
+        bootstrap_samples=5,
+    )
+
+    assert set(artifact["metrics"]) == {
+        "pc_causal",
+        "multi_source_baro",
+        "torai",
+        "telco_marco",
+    }
+    assert all(row["n"] == 4 for row in artifact["metrics"].values())
+
+
+def test_llm_matrix_uses_same_cases_and_reports_metering(tmp_path):
+    cases = build_synthetic_benchmark_cases(
+        trials=4,
+        seed=29,
+        noise="mixed_safety",
+        calibration_fraction=0.0,
+    )
+    path = write_benchmark_jsonl(cases, tmp_path / "fixture.jsonl")
+    output = tmp_path / "matrix.json"
+
+    artifact = run_llm_matrix(
+        path,
+        providers=[("openai", "gpt-4o-mini"), ("deepseek", "deepseek-v4-pro")],
+        backend_factory=lambda _provider, _model: MockLLM(),
+        case_limit=3,
+        output_path=output,
+        pricing={
+            "openai:gpt-4o-mini": {
+                "input_per_1m": 0.1,
+                "output_per_1m": 0.2,
+            },
+            "deepseek:deepseek-v4-pro": {
+                "input_per_1m": 0.05,
+                "output_per_1m": 0.1,
+            },
+        },
+    )
+
+    persisted = json.loads(output.read_text())
+    assert artifact["dataset"]["case_count"] == 3
+    assert persisted["protocol"]["label_isolation"] is True
+    assert set(persisted["providers"]) == {
+        "openai:gpt-4o-mini",
+        "deepseek:deepseek-v4-pro",
+    }
+    for row in persisted["providers"].values():
+        assert row["calls"] > 0
+        assert row["prompt_tokens"] > 0
+        assert row["completion_tokens"] > 0
+        assert row["estimated_cost_per_incident_usd"] > 0.0
+        assert "gvl_rejection_rate" in row
+
+
+def test_llm_matrix_can_continue_on_provider_case_error(tmp_path, monkeypatch):
+    class FailingOrchestrator:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def run(self, _incident):
+            raise RuntimeError("provider stalled")
+
+    monkeypatch.setattr(
+        "telco_marco.benchmark.EDGAROrchestrator",
+        FailingOrchestrator,
+    )
+
+    cases = build_synthetic_benchmark_cases(
+        trials=1,
+        seed=41,
+        noise="mixed_safety",
+        calibration_fraction=0.0,
+    )
+    path = write_benchmark_jsonl(cases, tmp_path / "fixture.jsonl")
+    output = tmp_path / "matrix.json"
+
+    artifact = run_llm_matrix(
+        path,
+        providers=[("openai", "gpt-4o-mini")],
+        backend_factory=lambda _provider, _model: MockLLM(),
+        case_limit=1,
+        output_path=output,
+        continue_on_error=True,
+    )
+
+    persisted = json.loads(output.read_text())
+    row = artifact["providers"]["openai:gpt-4o-mini"]
+    assert persisted["protocol"]["status"] == "complete"
+    assert row["case_errors"] == 1
+    assert row["automation_coverage"] == 0.0
+    assert persisted["cases"][0]["cases"][0]["error"]["type"] == "RuntimeError"
 
 
 def test_external_predictions_are_case_aligned_and_scored(tmp_path):

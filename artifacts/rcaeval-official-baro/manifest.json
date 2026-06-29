@@ -1,0 +1,17 @@
+{
+  "rcaeval_source": "/tmp/RCAEval",
+  "rcaeval_commit": "5e96b700445bfb5c599e505ecf37d53bf847bbeb",
+  "benchmark_sha256": "43ae7f20373cf962d3e5756b20178caeaf8791f41a1b0b5b10ced9826877b4d2",
+  "split": "test",
+  "case_count": 468,
+  "case_offset": 0,
+  "methods": [
+    "baro"
+  ],
+  "length_minutes": 20,
+  "workers": 8,
+  "shared_pc_graph": false,
+  "elapsed_seconds": 28.76660484199965,
+  "failures": [],
+  "method_failures": []
+}

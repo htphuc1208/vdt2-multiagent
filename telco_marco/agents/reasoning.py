@@ -148,10 +148,25 @@ class CausalAnalystAgent:
             profile_strength,
             key=lambda node: -profile_strength[node],
         )
+        fusion_seeds = []
+        if bb.observation_profile:
+            fusion_seeds = [
+                profile.node_ref
+                for profile in bb.observation_profile.nodes
+                if profile.role_hint == "candidate"
+                and profile.fused_score >= 0.45
+            ]
+        tool_seeds = []
+        if bb.diagnostic_tool_audit:
+            tool_seeds = [
+                candidate.node_ref
+                for candidate in bb.diagnostic_tool_audit.candidates
+                if candidate.root_score >= 0.35
+            ]
         coverage_ranked = bb.tacg.candidate_roots()
         # merge: seeds first (earliest fault origin), then coverage order
         ordered, seen = [], set()
-        for n in profile_seeds + seeds + coverage_ranked:
+        for n in tool_seeds + profile_seeds + seeds + fusion_seeds + coverage_ranked:
             if n not in seen:
                 ordered.append(n); seen.add(n)
         bb.log("DIAGNOSIS", self.name,
@@ -160,6 +175,28 @@ class CausalAnalystAgent:
                profile_seeds=[
                    (node, round(profile_strength[node], 2))
                    for node in profile_seeds[:5]
+               ],
+               fusion_seeds=[
+                   (
+                       profile.node_ref,
+                       profile.fused_score,
+                       profile.first_seen,
+                   )
+                   for profile in (
+                       bb.observation_profile.nodes[:5]
+                       if bb.observation_profile else []
+                   )
+               ],
+               tool_seeds=[
+                   (
+                       candidate.node_ref,
+                       candidate.root_score,
+                       candidate.fault_class,
+                   )
+                   for candidate in (
+                       bb.diagnostic_tool_audit.candidates[:5]
+                       if bb.diagnostic_tool_audit else []
+                   )
                ],
                candidates=[(c, round(bb.tacg.coverage(c), 2)) for c in ordered[:5]])
         return ordered
@@ -246,7 +283,10 @@ class HypothesisGeneratorAgent:
     def generate(self, bb: Blackboard, candidates: List[str], top_n: int = 3) -> None:
         total = len(bb.tacg.symptom_nodes())
         generated = 0
+        existing_roots = {h.root_node for h in bb.hypotheses.values()}
         for node in candidates[:top_n]:
+            if node in existing_roots:
+                continue
             explained = bb.tacg.explained_symptoms(node)
             refs = [e.id for e in bb.evidence.values()
                     if e.node_ref in explained or e.node_ref == node]
@@ -271,6 +311,7 @@ class HypothesisGeneratorAgent:
                     domains_supporting=domains,
                 )
                 bb.add_hypothesis(h)
+                existing_roots.add(node)
                 generated += 1
         bb.log("DIAGNOSIS", self.name,
                f"Generated {generated} competing hypotheses")

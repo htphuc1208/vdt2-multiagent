@@ -1,0 +1,176 @@
+{
+  "protocol": {
+    "name": "TELCO-MARCO LLM provider matrix",
+    "version": "1.0",
+    "software_version": "0.1.0",
+    "label_isolation": true,
+    "case_limit": 1,
+    "confidence": 0.95,
+    "seed": 7,
+    "generated_at": "2026-06-29T00:32:49.731031+00:00",
+    "updated_at": "2026-06-29T00:34:52.098279+00:00",
+    "pricing_configured": true,
+    "continue_on_error": true,
+    "orchestration_scope": "diagnosis_gvl_single_iteration_no_debate_action_brief",
+    "max_iterations": 1,
+    "status": "complete"
+  },
+  "dataset": {
+    "path": "/home/phucht/project/vdt2/artifacts/rcaeval-all.jsonl",
+    "sha256": "43ae7f20373cf962d3e5756b20178caeaf8791f41a1b0b5b10ced9826877b4d2",
+    "selected_split": "test",
+    "case_count": 1
+  },
+  "providers": {
+    "openai:gpt-4o-mini": {
+      "n": 1,
+      "diagnostic_root_accuracy": 1.0,
+      "diagnostic_root_accuracy_ci": [
+        0.20654931437723745,
+        1.0
+      ],
+      "fault_class_accuracy": 1.0,
+      "fault_class_accuracy_ci": [
+        0.20654931437723745,
+        1.0
+      ],
+      "root_and_fault_accuracy": 1.0,
+      "root_and_fault_accuracy_ci": [
+        0.20654931437723745,
+        1.0
+      ],
+      "exact_root_set_accuracy": 1.0,
+      "exact_root_set_accuracy_ci": [
+        0.20654931437723745,
+        1.0
+      ],
+      "automation_coverage": 0.0,
+      "automation_coverage_ci": [
+        0.0,
+        0.7934506856227626
+      ],
+      "accepted_precision": 0.0,
+      "accepted_precision_ci": [
+        0.0,
+        0.0
+      ],
+      "unsafe_acceptance_rate": 0.0,
+      "unsafe_acceptance_rate_ci": [
+        0.0,
+        0.7934506856227626
+      ],
+      "mean_latency_ms": 17039.024418001645,
+      "accepted": 0,
+      "unsafe_accepts": 0,
+      "provider": "openai",
+      "model": "gpt-4o-mini",
+      "provider_key": "openai:gpt-4o-mini",
+      "calls": 4,
+      "prompt_tokens": 5210,
+      "completion_tokens": 1110,
+      "tokens_per_incident": 6320.0,
+      "estimated_cost_usd": 0.0014475,
+      "estimated_cost_per_incident_usd": 0.0014475,
+      "gvl_submitted": 1,
+      "gvl_rejected": 0,
+      "gvl_rejection_rate": 0.0,
+      "guardrail_rejected": 0,
+      "guardrail_rejection_rate": 0.0,
+      "completed_cases": 1,
+      "case_errors": 0,
+      "case_error_rate": 0.0
+    },
+    "deepseek:deepseek-v4-pro": {
+      "n": 1,
+      "diagnostic_root_accuracy": 1.0,
+      "diagnostic_root_accuracy_ci": [
+        0.20654931437723745,
+        1.0
+      ],
+      "fault_class_accuracy": 1.0,
+      "fault_class_accuracy_ci": [
+        0.20654931437723745,
+        1.0
+      ],
+      "root_and_fault_accuracy": 1.0,
+      "root_and_fault_accuracy_ci": [
+        0.20654931437723745,
+        1.0
+      ],
+      "exact_root_set_accuracy": 1.0,
+      "exact_root_set_accuracy_ci": [
+        0.20654931437723745,
+        1.0
+      ],
+      "automation_coverage": 0.0,
+      "automation_coverage_ci": [
+        0.0,
+        0.7934506856227626
+      ],
+      "accepted_precision": 0.0,
+      "accepted_precision_ci": [
+        0.0,
+        0.0
+      ],
+      "unsafe_acceptance_rate": 0.0,
+      "unsafe_acceptance_rate_ci": [
+        0.0,
+        0.7934506856227626
+      ],
+      "mean_latency_ms": 104834.97228600027,
+      "accepted": 0,
+      "unsafe_accepts": 0,
+      "provider": "deepseek",
+      "model": "deepseek-v4-pro",
+      "provider_key": "deepseek:deepseek-v4-pro",
+      "calls": 2,
+      "prompt_tokens": 2795,
+      "completion_tokens": 4398,
+      "tokens_per_incident": 7193.0,
+      "estimated_cost_usd": 0.005042085,
+      "estimated_cost_per_incident_usd": 0.005042085,
+      "gvl_submitted": 0,
+      "gvl_rejected": 0,
+      "gvl_rejection_rate": 0.0,
+      "guardrail_rejected": 0,
+      "guardrail_rejection_rate": 0.0,
+      "completed_cases": 1,
+      "case_errors": 0,
+      "case_error_rate": 0.0
+    }
+  },
+  "cases": [
+    {
+      "provider": "openai:gpt-4o-mini",
+      "cases": [
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_cpu-3",
+          "root": "adservice",
+          "fault_class": "cpu",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 17039.024418001645
+        }
+      ]
+    },
+    {
+      "provider": "deepseek:deepseek-v4-pro",
+      "cases": [
+        {
+          "case_id": "RCAEval-RE1-OB-adservice_cpu-3",
+          "root": "adservice",
+          "fault_class": "cpu",
+          "accepted": false,
+          "root_correct": true,
+          "fault_class_correct": true,
+          "root_and_fault_correct": true,
+          "unsafe_accept": false,
+          "latency_ms": 104834.97228600027
+        }
+      ]
+    }
+  ]
+}

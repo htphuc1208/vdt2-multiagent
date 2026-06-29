@@ -25,3 +25,17 @@ env/
 # OS generated files
 .DS_Store
 Thumbs.db
+
+# Large local datasets
+data/
+
+# LaTeX build outputs (logs, aux files)
+*.log
+*.aux
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.pdf
+

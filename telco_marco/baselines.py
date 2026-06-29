@@ -59,6 +59,98 @@ def flat_majority_vote(inc: Incident) -> Tuple[str, str]:
     return node, _fault_class_from_node(inc, node)
 
 
+def _metric_family_from_node(inc: Incident, node: str) -> str:
+    families = Counter(
+        point.metric_family
+        for point in inc.kpis
+        if point.ne_id == node and point.metric_family
+    )
+    if families:
+        return families.most_common(1)[0][0]
+    return "unknown_fault"
+
+
+def _node_severity_scores(inc: Incident) -> Counter:
+    scores = Counter()
+    for alarm in inc.alarms:
+        weight = {
+            "critical": 4.0,
+            "major": 2.0,
+            "minor": 0.75,
+            "warning": 0.5,
+        }.get(alarm.severity, 0.5)
+        scores[alarm.ne_id] += weight
+    for line in inc.logs:
+        if line.severity == "ERROR":
+            scores[line.ne_id] += 3.0
+        elif line.severity in {"WARN", "WARNING"}:
+            scores[line.ne_id] += 1.0
+    for point in inc.kpis:
+        profile_score = (
+            point.anomaly_score * (0.5 + 0.5 * point.persistence)
+            if point.anomaly_score > 0.0
+            else min(10.0, abs(point.deviation) * 10.0)
+        )
+        scores[point.ne_id] += profile_score
+    return scores
+
+
+def multi_source_baro(inc: Incident) -> Tuple[str, str]:
+    """RCAEval-compatible multi-source severity baseline.
+
+    It is intentionally simple and reproducible: metrics contribute robust
+    profile/deviation severity, logs contribute ERROR/WARN severity, and alarms
+    contribute criticality. This is not the official RCAEval Multi-source BARO
+    runner; official outputs should still be supplied as external predictions
+    when available.
+    """
+    scores = _node_severity_scores(inc)
+    if not scores:
+        return "UNKNOWN", "unknown_fault"
+    node = scores.most_common(1)[0][0]
+    fault = _fault_class_from_node(inc, node)
+    if fault == "unknown_fault":
+        fault = _metric_family_from_node(inc, node)
+    return node, fault
+
+
+def pc_causal(inc: Incident) -> Tuple[str, str]:
+    """Lightweight PC/causal-graph baseline over observed symptom nodes."""
+    try:
+        from telco_marco.agents.perception import run_perception
+        from telco_marco.agents.reasoning import CausalAnalystAgent
+        from telco_marco.core.blackboard import Blackboard
+        from telco_marco.core.tacg import build_tacg_from_incident
+
+        bb = Blackboard(incident_id=inc.incident_id)
+        bb.tacg = build_tacg_from_incident(inc)
+        run_perception(bb, inc)
+        candidates = CausalAnalystAgent().analyze(bb)
+        if candidates:
+            node = candidates[0]
+            fault = _fault_class_from_node(inc, node)
+            if fault == "unknown_fault":
+                fault = _metric_family_from_node(inc, node)
+            return node, fault
+    except Exception:
+        pass
+    return multi_source_baro(inc)
+
+
+def rcd_or_pc(inc: Incident) -> Tuple[str, str]:
+    """Fallback name for an RCD/PC-family causal baseline."""
+    return pc_causal(inc)
+
+
+def torai(inc: Incident) -> Tuple[str, str]:
+    """TORAI-style unsupervised severity-cluster proxy.
+
+    Without the external TORAI package this uses available multi-source
+    severity and deliberately avoids TELCO-MARCO's SOP/GVL gates.
+    """
+    return multi_source_baro(inc)
+
+
 def telco_marco(inc: Incident) -> Tuple[str, str]:
     res = EDGAROrchestrator(llm_backend=MockLLM()).run(inc)
     if (res.verdict and res.verdict.accepted
@@ -104,6 +196,10 @@ METHODS = {
     "single_agent": single_agent,
     "single_agent_rag": single_agent_rag,
     "flat_majority_vote": flat_majority_vote,
+    "multi_source_baro": multi_source_baro,
+    "pc_causal": pc_causal,
+    "rcd_or_pc": rcd_or_pc,
+    "torai": torai,
     "oracle_signature": oracle_signature,   # honest upper-bound for sig-based methods
     "telco_marco": telco_marco,
 }

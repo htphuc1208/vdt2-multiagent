@@ -193,8 +193,8 @@ TICKET_LIBRARY: List[Ticket] = [
 
 class KnowledgeBase:
     def __init__(self, sops=None, tickets=None):
-        self.sops = sops or SOP_LIBRARY
-        self.tickets = tickets or TICKET_LIBRARY
+        self.sops = SOP_LIBRARY if sops is None else sops
+        self.tickets = TICKET_LIBRARY if tickets is None else tickets
 
     def retrieve_sops(self, query: str, fault_class: str = "", k: int = 1):
         scored = []

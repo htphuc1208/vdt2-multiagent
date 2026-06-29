@@ -1,0 +1,19 @@
+{
+  "_metadata": {
+    "currency": "USD",
+    "effective_date": "2026-06-29",
+    "input_basis": "standard cache-miss price",
+    "sources": {
+      "openai:gpt-4o-mini": "https://developers.openai.com/api/docs/models/gpt-4o-mini",
+      "deepseek:deepseek-v4-pro": "https://api-docs.deepseek.com/quick_start/pricing"
+    }
+  },
+  "openai:gpt-4o-mini": {
+    "input_per_1m": 0.15,
+    "output_per_1m": 0.6
+  },
+  "deepseek:deepseek-v4-pro": {
+    "input_per_1m": 0.435,
+    "output_per_1m": 0.87
+  }
+}

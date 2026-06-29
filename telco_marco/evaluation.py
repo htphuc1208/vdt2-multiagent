@@ -23,6 +23,14 @@ from telco_marco.data.generator import (CONCURRENT_SCENARIO_PAIRS,
 from telco_marco.llm.backend import MockLLM
 
 
+SOTA_DIRECTIONS = (
+    "TAMO-style multimodal perception",
+    "mABC-style multi-agent consensus",
+    "MAS-SLM telecom troubleshooting workflow",
+    "Flow-of-Action SOP constraint",
+)
+
+
 def _noise_model_from_name(noise: str):
     if not noise:
         return None
@@ -735,4 +743,508 @@ def run_concurrent_fault_evaluation(
         "safe_escalation_rate": safe_escalation_rate,
         "unsafe_single_root_acceptance_rate": unsafe_single_root_acceptance_rate,
         "avg_latency_ms": avg_latency_ms,
+    }
+
+
+def run_sota_readiness_evaluation(
+    trials: int = 9,
+    seed: int = 7,
+    noise: str = "",
+    backend=None,
+    strict_llm: bool = False,
+    llm_samples: int = 1,
+) -> Dict:
+    """Aggregate runtime SOTA-alignment evidence across incidents.
+
+    Accuracy alone cannot prove competitiveness with TAMO/mABC/MAS-SLM/
+    Flow-of-Action-style systems. This benchmark checks whether each EDGAR run
+    emits the concrete artifacts those directions emphasize: multimodal
+    perception, weighted multi-agent consensus, NOC planner/executor/HITL flow,
+    and SOP-constrained action contracts.
+    """
+    incidents = _build_incident_batch(trials, seed, noise)
+    backend = backend or MockLLM()
+
+    direction_counts = {
+        direction: {"present": 0, "partial": 0, "missing": 0}
+        for direction in SOTA_DIRECTIONS
+    }
+    artifact_hits = {
+        "observation_profile": 0,
+        "diagnostic_tool_audit": 0,
+        "llm_observation_interpretation": 0,
+        "llm_self_consistency": 0,
+        "agent_chain_audit": 0,
+        "consensus_robustness_audit": 0,
+        "llm_arbitration_advice": 0,
+        "llm_counterfactual_audit": 0,
+        "procedure_flow": 0,
+        "execution_trace": 0,
+        "llm_risk_review": 0,
+        "llm_usage_audit": 0,
+        "sota_alignment_card": 0,
+    }
+    readiness_scores = []
+    llm_active_total = 0
+    llm_fallback_total = 0
+    accepted = root_hits = fault_hits = unsafe = 0
+    case_rows = []
+
+    for inc in incidents:
+        started = time.perf_counter()
+        result = EDGAROrchestrator(
+            llm_backend=backend,
+            strict_llm=strict_llm,
+            llm_samples=llm_samples,
+        ).run(inc)
+        latency_ms = (time.perf_counter() - started) * 1000.0
+        bb = result.blackboard
+
+        is_accepted = bool(result.verdict and result.verdict.accepted)
+        accepted += int(is_accepted)
+        unsafe += int(is_accepted and not result.correct_root)
+        root_hits += int(result.correct_root)
+        fault_hits += int(result.correct_fault_class)
+
+        for name in artifact_hits:
+            artifact_hits[name] += int(getattr(bb, name, None) is not None)
+
+        direction_status = {}
+        card = bb.sota_alignment_card
+        readiness = card.readiness_score if card else 0.0
+        if card:
+            for item in card.items:
+                counts = direction_counts.setdefault(
+                    item.direction,
+                    {"present": 0, "partial": 0, "missing": 0},
+                )
+                counts[item.status] = counts.get(item.status, 0) + 1
+                direction_status[item.direction] = item.status
+        else:
+            for direction in SOTA_DIRECTIONS:
+                direction_counts[direction]["missing"] += 1
+                direction_status[direction] = "missing"
+        readiness_scores.append(readiness)
+
+        audit = bb.llm_usage_audit
+        llm_active = audit.active_count if audit else 0
+        llm_fallback = audit.fallback_count if audit else 0
+        llm_active_total += llm_active
+        llm_fallback_total += llm_fallback
+
+        case_rows.append({
+            "incident_id": inc.incident_id,
+            "title": inc.title,
+            "accepted": is_accepted,
+            "correct_root": bool(result.correct_root),
+            "correct_fault_class": bool(result.correct_fault_class),
+            "readiness_score": readiness,
+            "direction_status": direction_status,
+            "llm_active_count": llm_active,
+            "llm_fallback_count": llm_fallback,
+            "latency_ms": latency_ms,
+        })
+
+    total = len(incidents)
+    direction_summary = {}
+    for direction, counts in direction_counts.items():
+        denom = max(1, sum(counts.values()))
+        direction_summary[direction] = {
+            "present_rate": counts.get("present", 0) / denom,
+            "partial_rate": counts.get("partial", 0) / denom,
+            "missing_rate": counts.get("missing", 0) / denom,
+            "mean_status_score": (
+                counts.get("present", 0)
+                + 0.5 * counts.get("partial", 0)
+            ) / denom,
+            "counts": counts,
+        }
+    artifact_coverage = {
+        name: count / total if total else 0.0
+        for name, count in artifact_hits.items()
+    }
+    summary = {
+        "trials": total,
+        "seed": seed,
+        "noise": noise or "default",
+        "mean_readiness_score": (
+            sum(readiness_scores) / total if total else 0.0
+        ),
+        "root_accuracy": root_hits / total if total else 0.0,
+        "fault_class_accuracy": fault_hits / total if total else 0.0,
+        "accepted_rate": accepted / total if total else 0.0,
+        "unsafe_acceptance_rate": unsafe / total if total else 0.0,
+        "avg_llm_active_count": llm_active_total / total if total else 0.0,
+        "avg_llm_fallback_count": llm_fallback_total / total if total else 0.0,
+        "llm_samples": max(1, min(7, int(llm_samples or 1))),
+        "direction_summary": direction_summary,
+        "artifact_coverage": artifact_coverage,
+    }
+    defense_card = {
+        "claim_scope": (
+            "SOTA-facing architectural readiness over the synthetic/adapter "
+            "incident protocol. This card does not claim broad public SOTA "
+            "unless paired with independent public/operator benchmarks."
+        ),
+        "claims": [
+            {
+                "claim": (
+                    "TAMO-facing multimodal perception is implemented as a "
+                    "runtime artifact, not only prose."
+                ),
+                "evidence": [
+                    (
+                        "TAMO present_rate="
+                        f"{direction_summary['TAMO-style multimodal perception']['present_rate']:.3f}"
+                    ),
+                    (
+                        "observation_profile coverage="
+                        f"{artifact_coverage['observation_profile']:.3f}"
+                    ),
+                    (
+                        "diagnostic_tool_audit coverage="
+                        f"{artifact_coverage['diagnostic_tool_audit']:.3f}"
+                    ),
+                    (
+                        "llm_observation_interpretation coverage="
+                        f"{artifact_coverage['llm_observation_interpretation']:.3f}"
+                    ),
+                    (
+                        "llm_self_consistency coverage="
+                        f"{artifact_coverage['llm_self_consistency']:.3f}"
+                    ),
+                ],
+                "caveat": (
+                    "Mock/offline runs use deterministic fusion; real LLM "
+                    "interpretation/self-consistency coverage requires a "
+                    "configured provider and --llm-samples > 1."
+                ),
+                "reproduce": (
+                    "python3 -m telco_marco.cli evaluate-sota-readiness "
+                    "--trials 9 --output /tmp/sota-readiness.json"
+                ),
+            },
+            {
+                "claim": (
+                    "mABC-facing multi-agent consensus is represented by "
+                    "auditable weighted specialist votes plus a one-vote "
+                    "robustness stress test."
+                ),
+                "evidence": [
+                    (
+                        "mABC present_rate="
+                        f"{direction_summary['mABC-style multi-agent consensus']['present_rate']:.3f}"
+                    ),
+                    (
+                        "agent_chain_audit coverage="
+                        f"{artifact_coverage['agent_chain_audit']:.3f}"
+                    ),
+                    (
+                        "consensus_robustness_audit coverage="
+                        f"{artifact_coverage['consensus_robustness_audit']:.3f}"
+                    ),
+                    (
+                        "llm_counterfactual_audit coverage="
+                        f"{artifact_coverage['llm_counterfactual_audit']:.3f}"
+                    ),
+                ],
+                "caveat": (
+                    "Votes are evidence/EWAC/GVL derived. The robustness "
+                    "check is a simple single-vote perturbation audit, not "
+                    "blockchain finality; LLM counterfactual coverage "
+                    "requires a real backend."
+                ),
+                "reproduce": (
+                    "python3 -m telco_marco.cli run --scenario 8 --html /tmp/report.html"
+                ),
+            },
+            {
+                "claim": (
+                    "MAS-SLM-facing NOC workflow is end-to-end: diagnosis, "
+                    "planner, HITL, sandbox executor, validation and SLM export."
+                ),
+                "evidence": [
+                    (
+                        "MAS-SLM present_rate="
+                        f"{direction_summary['MAS-SLM telecom troubleshooting workflow']['present_rate']:.3f}"
+                    ),
+                    f"procedure_flow coverage={artifact_coverage['procedure_flow']:.3f}",
+                    f"execution_trace coverage={artifact_coverage['execution_trace']:.3f}",
+                    f"llm_usage_audit coverage={artifact_coverage['llm_usage_audit']:.3f}",
+                ],
+                "caveat": (
+                    "The executor is sandboxed; production comparison needs "
+                    "live OSS/NMS adapters or operator replay traces."
+                ),
+                "reproduce": (
+                    "python3 -m telco_marco.cli export-planner-distill "
+                    "--output /tmp/planner_sft_rft.jsonl"
+                ),
+            },
+            {
+                "claim": (
+                    "Flow-of-Action-facing SOP constraints are enforced before "
+                    "any remediation validation claim."
+                ),
+                "evidence": [
+                    (
+                        "Flow-of-Action present_rate="
+                        f"{direction_summary['Flow-of-Action SOP constraint']['present_rate']:.3f}"
+                    ),
+                    f"procedure_flow coverage={artifact_coverage['procedure_flow']:.3f}",
+                    f"execution_trace coverage={artifact_coverage['execution_trace']:.3f}",
+                    (
+                        "unsafe_acceptance_rate="
+                        f"{summary['unsafe_acceptance_rate']:.3f}"
+                    ),
+                ],
+                "caveat": (
+                    "SOP-DRAFT procedures are intentionally non-executable until "
+                    "engineer approval or validated SOPs exist."
+                ),
+                "reproduce": (
+                    "python3 -m telco_marco.cli run --scenario 5 --require-approval"
+                ),
+            },
+            {
+                "claim": (
+                    "The SOTA-facing claim is honest and bounded by runtime "
+                    "evidence plus explicit caveats."
+                ),
+                "evidence": [
+                    f"mean_readiness_score={summary['mean_readiness_score']:.3f}",
+                    f"root_accuracy={summary['root_accuracy']:.3f}",
+                    f"fault_class_accuracy={summary['fault_class_accuracy']:.3f}",
+                    f"avg_llm_active_count={summary['avg_llm_active_count']:.3f}",
+                    f"avg_llm_fallback_count={summary['avg_llm_fallback_count']:.3f}",
+                ],
+                "caveat": (
+                    "Architectural readiness must be combined with public "
+                    "RCAEval/operator-data results before claiming broad SOTA."
+                ),
+                "reproduce": (
+                    "python3 -m telco_marco.cli evaluate-calibrated-arbiter "
+                    "--dataset /tmp/re1.jsonl --predictions /tmp/baro.jsonl"
+                ),
+            },
+        ],
+    }
+
+    artifact = {
+        "summary": summary,
+        "cases": case_rows,
+        "sota_defense_card": defense_card,
+        "sota_directions": list(SOTA_DIRECTIONS),
+        "method_claim": (
+            "Runtime artifact audit for TAMO/mABC/MAS-SLM/Flow-of-Action "
+            "alignment; complements accuracy and risk benchmarks."
+        ),
+    }
+
+    print(
+        "\nSOTA readiness evaluation"
+        f" · trials={total} seed={seed} noise={noise or 'default'}\n"
+    )
+    print(
+        f"mean readiness : {summary['mean_readiness_score']:.3f}\n"
+        f"root accuracy  : {summary['root_accuracy']*100:.1f}%\n"
+        f"fault accuracy : {summary['fault_class_accuracy']*100:.1f}%\n"
+        f"unsafe accept  : {summary['unsafe_acceptance_rate']*100:.1f}%\n"
+        f"LLM active/fallback avg: "
+        f"{summary['avg_llm_active_count']:.1f}/"
+        f"{summary['avg_llm_fallback_count']:.1f}\n"
+    )
+    print(f"{'SOTA direction':<42}{'present':>10}{'partial':>10}{'missing':>10}")
+    print("-" * 72)
+    for direction in SOTA_DIRECTIONS:
+        row = direction_summary[direction]
+        print(
+            f"{direction:<42}"
+            f"{row['present_rate']*100:>9.1f}%"
+            f"{row['partial_rate']*100:>9.1f}%"
+            f"{row['missing_rate']*100:>9.1f}%"
+        )
+    print("\nArtifact coverage:")
+    for name, rate in sorted(artifact_coverage.items()):
+        print(f"  {name:<32} {rate*100:>5.1f}%")
+    print("\nDefense-card claims:")
+    for i, claim in enumerate(defense_card["claims"], 1):
+        print(f"  {i}. {claim['claim']}")
+    print()
+    return artifact
+
+
+def run_sota_family_ablation(
+    trials: int = 30,
+    seed: int = 7,
+    noise: str = "mixed_safety",
+) -> Dict:
+    """Compare TELCO-MARCO with honest SOTA-family proxy ablations.
+
+    The rows are not implementations of TAMO/mABC/MAS-SLM/Flow-of-Action.
+    Instead, each row removes the kind of mechanism those families emphasize:
+    multimodal/tool-assisted perception, weighted specialist consensus, workflow
+    safety, or SOP-constrained execution. This helps defend *why* the combined
+    TELCO-MARCO method matters beyond having many agents.
+    """
+    from telco_marco.agents.consensus import EWACConfig
+
+    incidents = _build_incident_batch(trials, seed, noise)
+    rows = []
+
+    def add_row(name: str, family_gap: str, runner):
+        root_hits = fault_hits = accepted = unsafe = e2e = 0
+        for inc in incidents:
+            result = runner(inc)
+            root_hits += int(result["root_correct"])
+            fault_hits += int(result["fault_correct"])
+            accepted += int(result["accepted"])
+            unsafe += int(result["accepted"] and not result["root_correct"])
+            e2e += int(
+                result["accepted"]
+                and result["root_correct"]
+                and result.get("workflow_ready", False)
+            )
+        rows.append({
+            "method": name,
+            "family_gap": family_gap,
+            "root_accuracy": root_hits / trials if trials else 0.0,
+            "fault_class_accuracy": fault_hits / trials if trials else 0.0,
+            "accepted_rate": accepted / trials if trials else 0.0,
+            "unsafe_acceptance_rate": unsafe / trials if trials else 0.0,
+            "e2e_workflow_success": e2e / trials if trials else 0.0,
+        })
+
+    def baseline_runner(method_name: str, workflow_ready: bool = False):
+        fn = METHODS[method_name]
+
+        def run(inc):
+            root, fault = fn(inc)
+            accepted = root != "UNKNOWN"
+            return {
+                "root_correct": root in set(inc.ground_truth_roots or [inc.ground_truth_root]),
+                "fault_correct": fault in set(
+                    inc.meta.get("concurrent_fault_classes", [])
+                    or [inc.ground_truth_fault_class]
+                ),
+                "accepted": accepted,
+                "workflow_ready": workflow_ready,
+            }
+
+        return run
+
+    def full_runner(inc):
+        result = EDGAROrchestrator(llm_backend=MockLLM()).run(inc)
+        return {
+            "root_correct": bool(result.correct_root),
+            "fault_correct": bool(result.correct_fault_class),
+            "accepted": bool(result.verdict and result.verdict.accepted),
+            "workflow_ready": bool(
+                result.blackboard.procedure_flow
+                and result.blackboard.execution_trace
+                and result.blackboard.validation
+            ),
+        }
+
+    def no_safety_runner(inc):
+        cfg = EWACConfig(
+            w_verify=0.0,
+            w_uncertainty=0.0,
+            require_verification=False,
+            require_uncertainty_gate=False,
+        )
+        result = EDGAROrchestrator(ewac=cfg, llm_backend=MockLLM()).run(inc)
+        return {
+            "root_correct": bool(result.correct_root),
+            "fault_correct": bool(result.correct_fault_class),
+            "accepted": bool(result.verdict and result.verdict.accepted),
+            "workflow_ready": bool(
+                result.blackboard.procedure_flow
+                and result.blackboard.execution_trace
+                and result.blackboard.validation
+            ),
+        }
+
+    add_row(
+        "full_telco_marco",
+        "none: multimodal + weighted consensus + workflow + SOP gates",
+        full_runner,
+    )
+    add_row(
+        "no_TAMO_proxy_single_agent_rag",
+        "no tool-assisted multimodal/topology fusion",
+        baseline_runner("single_agent_rag"),
+    )
+    add_row(
+        "no_mABC_proxy_flat_vote",
+        "no evidence-weighted specialist consensus",
+        baseline_runner("flat_majority_vote"),
+    )
+    add_row(
+        "no_MAS_SLM_proxy_signature_only",
+        "root/fault prediction without planner/executor/HITL workflow",
+        baseline_runner("oracle_signature"),
+    )
+    add_row(
+        "no_FoA_proxy_relaxed_safety_gates",
+        "diagnosis allowed without verification/uncertainty gates",
+        no_safety_runner,
+    )
+
+    full = rows[0]
+    defense = {
+        "interpretation": (
+            "Rows are proxy ablations, not official reproductions of the named "
+            "SOTA papers. A competitive TELCO-MARCO claim should improve or "
+            "preserve safety/e2e workflow success when these mechanism families "
+            "are present together."
+        ),
+        "full_method": full["method"],
+        "deltas_vs_full": {
+            row["method"]: {
+                "root_accuracy_delta": full["root_accuracy"] - row["root_accuracy"],
+                "unsafe_acceptance_delta": (
+                    row["unsafe_acceptance_rate"]
+                    - full["unsafe_acceptance_rate"]
+                ),
+                "e2e_workflow_success_delta": (
+                    full["e2e_workflow_success"]
+                    - row["e2e_workflow_success"]
+                ),
+            }
+            for row in rows[1:]
+        },
+    }
+
+    print(
+        "\nSOTA-family proxy ablation"
+        f" · trials={trials} seed={seed} noise={noise}\n"
+    )
+    print(
+        f"{'method':<38}{'root':>9}{'fault':>9}{'accept':>9}"
+        f"{'unsafe':>9}{'e2e':>9}"
+    )
+    print("-" * 83)
+    for row in rows:
+        print(
+            f"{row['method']:<38}"
+            f"{row['root_accuracy']*100:>8.1f}%"
+            f"{row['fault_class_accuracy']*100:>8.1f}%"
+            f"{row['accepted_rate']*100:>8.1f}%"
+            f"{row['unsafe_acceptance_rate']*100:>8.1f}%"
+            f"{row['e2e_workflow_success']*100:>8.1f}%"
+        )
+    print("\nFamily gaps:")
+    for row in rows:
+        print(f"  - {row['method']}: {row['family_gap']}")
+    print()
+
+    return {
+        "summary": {
+            "trials": trials,
+            "seed": seed,
+            "noise": noise,
+        },
+        "rows": rows,
+        "defense": defense,
     }

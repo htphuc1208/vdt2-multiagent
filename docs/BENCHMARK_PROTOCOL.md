@@ -81,7 +81,7 @@ python3 -m telco_marco.cli evaluate-dataset \
   --dataset data/operator-test.jsonl \
   --split test \
   --llm-provider deepseek \
-  --include-direct-llm \
+  --include-baselines direct_llm,cot_llm,react_single_agent,pc_causal \
   --output artifacts/operator-results.json
 
 # Chấm prediction đã xuất từ một phương pháp/paper bên ngoài
@@ -90,36 +90,44 @@ python3 -m telco_marco.cli evaluate-dataset \
   --predictions artifacts/sota-method-predictions.jsonl \
   --output artifacts/paired-comparison.json
 
-# Import public RCAEval RE1 Online Boutique + Sock Shop và baseline BARO
+# Import all public RCAEval suites and export built-in proxy predictions.
 python3 -m telco_marco.cli import-rcaeval \
   --source data/rcaeval \
-  --systems RE1-OB,RE1-SS \
-  --output artifacts/re1-ob-ss.jsonl \
-  --baro-predictions artifacts/baro-re1-ob-ss.jsonl
+  --systems RE1-OB,RE1-SS,RE1-TT,RE2-OB,RE2-SS,RE2-TT,RE3-OB,RE3-SS,RE3-TT \
+  --output artifacts/rcaeval-all.jsonl \
+  --baro-predictions artifacts/rcaeval-baselines/baro-public.jsonl \
+  --baseline-output-dir artifacts/rcaeval-baselines
 
-python3 -m telco_marco.cli evaluate-dataset \
-  --dataset artifacts/re1-ob-ss.jsonl \
+# Run the official RCAEval BARO implementation case-aligned with this benchmark.
+PYTHONPATH=$PWD:/tmp/RCAEval /tmp/rcaeval-venv/bin/python \
+  scripts/run_rcaeval_official.py \
+  --rcaeval-source /tmp/RCAEval \
+  --dataset-root data/rcaeval \
+  --benchmark artifacts/rcaeval-all.jsonl \
   --split test \
-  --predictions artifacts/baro-re1-ob-ss.jsonl \
-  --bootstrap-samples 10000 \
-  --output artifacts/re1-ob-ss-results.json
+  --methods baro \
+  --workers 8 \
+  --output-dir artifacts/rcaeval-official-baro
 
-# Train a calibration-only metric expert arbiter on repeat 1–2 and evaluate on
-# held-out repeat 3–5 for all RE1 systems
-python3 -m telco_marco.cli import-rcaeval \
-  --source data/rcaeval \
-  --systems RE1-OB,RE1-SS,RE1-TT \
-  --output artifacts/re1-ob-ss-tt.jsonl \
-  --baro-predictions artifacts/baro-re1-ob-ss-tt.jsonl
+# Score official BARO plus stronger built-in baselines on the same held-out split.
+python3 -m telco_marco.cli evaluate-dataset \
+  --dataset artifacts/rcaeval-all.jsonl \
+  --split test \
+  --include-baselines multi_source_baro,pc_causal,rcd_or_pc,torai \
+  --predictions artifacts/rcaeval-official-baro/rcaeval_baro.jsonl \
+  --predictions artifacts/rcaeval-baselines/multi_source_baro_public.jsonl \
+  --bootstrap-samples 1000 \
+  --seed 7 \
+  --output artifacts/rcaeval-official-baro-test-results.json
 
-python3 -m telco_marco.cli evaluate-calibrated-arbiter \
-  --dataset artifacts/re1-ob-ss-tt.jsonl \
-  --predictions artifacts/baro-re1-ob-ss-tt.jsonl \
-  --policy-granularity source_root_confidence \
-  --min-support 2 \
-  --reliability-confidence 0.80 \
-  --bootstrap-samples 10000 \
-  --output artifacts/re1-ob-ss-tt-arbiter.json
+# Compare real LLM providers on the same bounded case list.
+python3 -m telco_marco.cli evaluate-llm-matrix \
+  --dataset artifacts/rcaeval-all.jsonl \
+  --split test \
+  --providers openai:gpt-4o-mini,deepseek:deepseek-v4-pro \
+  --case-limit 30 \
+  --pricing-file artifacts/llm-pricing.json \
+  --output artifacts/llm-matrix.json
 ```
 
 Prediction JSONL có dạng:
@@ -133,65 +141,122 @@ Prediction JSONL có dạng:
 Mỗi method ngoài phải có đúng một prediction cho **mọi** case trong split được
 chọn; runner từ chối file thiếu case hoặc trùng với tên baseline tích hợp.
 
-## 5. Public RCAEval RE1 metric-only result
+## 5. Public RCAEval RE1/RE2/RE3 result
 
 Repo có adapter import RCAEval (`import-rcaeval`), runner chấm điểm
-(`evaluate-dataset`) và Reliability-Calibrated Expert Arbiter
-(`evaluate-calibrated-arbiter`). Adapter hỗ trợ **RE1-OB**, **RE1-SS** và
-**RE1-TT**; tất cả đều là metric-only.
+(`evaluate-dataset`), Reliability-Calibrated Expert Arbiter
+(`evaluate-calibrated-arbiter`) và LLM provider matrix
+(`evaluate-llm-matrix`). Adapter hỗ trợ **RE1-OB**, **RE1-SS**, **RE1-TT**,
+**RE2-OB**, **RE2-SS**, **RE2-TT**, **RE3-OB**, **RE3-SS** và **RE3-TT**. RE1
+là metric-only; RE2/RE3 đọc thêm fixture `metrics.json`, `logs.csv` và
+`traces.csv` khi có, đồng thời hỗ trợ layout Zenodo thật với
+`simple_metrics.csv`, `data.csv`, `logts.csv`, `tracets_err.csv`,
+`tracets_lat.csv`, `logs.csv`, `traces.csv` và `inject_time.txt`.
 
-Split: repeat 1–2 calibration, repeat 3–5 held-out test. Vì RE1 chỉ có metric,
-TELCO-MARCO chỉ xếp hạng root và **abstain automation** cho đến khi có alarm/log
-độc lập.
+Split mặc định: RE1 repeat 1–2 calibration, repeat 3–5 held-out test; RE2
+instance 1 calibration, instance 2–3 held-out test; RE3 hash-stratified
+calibration/test. Import hiện tại tạo **735 case**: 267 calibration và
+**468 held-out test**.
 
-Trên RE1 OB+SS+TT (225 held-out test case), TELCO-MARCO thêm một
-**calibration-CV-selected shortlist reranker**: chọn cấu hình trên repeat 1–2,
-rồi fit lại trên toàn bộ calibration và chọn lại root trong top-5 của held-out
-case bằng combined log-odds trên các bucket `source_root_fault`, `source_root`,
-`source_rank`. Reranker không dùng nhãn test và vẫn giữ automation abstention
-cho metric-only evidence.
+`evaluate-dataset --include-baselines` hỗ trợ các baseline tích hợp:
+`single_agent`, `single_agent_rag`, `flat_majority_vote`, `oracle_signature`,
+`multi_source_baro`, `pc_causal`, `rcd_or_pc`, `torai`, `direct_llm`,
+`cot_llm`, `react_single_agent`. Các published SOTA không có runner sạch phải
+được nạp bằng prediction JSONL case-aligned qua `--predictions`; không copy số
+từ paper khác vào artifact.
 
-| Method | Root Acc | Fault Acc | Coverage | Unsafe auto-accept |
-|---|---:|---:|---:|---:|
-| BARO-compatible public | 73.3% | 56.0% | 100.0% | 26.7% |
-| TELCO-MARCO Profile-EWAC | 75.6% | 54.2% | 0.0% | 0.0% |
-| TELCO-MARCO reranked | 86.2% | 55.6% | 0.0% | 0.0% |
-| **Reliability-Calibrated Expert Arbiter** | **88.0%** | **55.6%** | **0.0%** | **0.0%** |
+`evaluate-llm-matrix` ghi per-provider root/fault/root+fault accuracy,
+automation coverage, unsafe auto, latency, prompt/completion tokens, estimated
+cost per incident, GVL rejection rate và guardrail rejection rate. Artifact thật
+hiện tại là `artifacts/llm-matrix.json`, status `complete`, 30 case/provider,
+không có case error. Scope của artifact là
+`diagnosis_gvl_single_iteration_no_debate_action_brief`, tức đo RCA/grounding
+với backend thật nhưng chưa đo full debate/action-LLM/operator-brief runtime.
+Kết quả hiện tại: `openai:gpt-4o-mini` đạt 96.7% root / 76.7% fault / 73.3%
+root+fault, cost/incident $0.001736, GVL rejection 29.9%; `deepseek:deepseek-v4-pro`
+đạt 90.0% / 70.0% / 66.7%, cost/incident $0.004526, GVL rejection 8.3%.
+File `examples/llm-pricing.template.json` chỉ mô tả shape; các giá trị 0 phải
+được thay bằng pricing thật, nếu không CLI sẽ từ chối.
 
-Paired comparison: so với BARO-compatible, delta root accuracy là **+14.7 điểm
-%**, paired bootstrap CI `[8.9, 20.4]`, exact McNemar `p≈1.96e-6`. So với
-TELCO-MARCO gốc, delta là **+12.4 điểm %**, CI `[7.6, 17.3]`, McNemar
-`p≈4.26e-6`. So với TELCO-MARCO reranked standalone, delta là **+1.8 điểm %**,
-CI `[0.4, 3.6]`, McNemar `p=0.125`.
+Official BARO được chạy bằng RCAEval commit `5e96b70`, tạo 468/468 prediction
+và 0 failure. Official PC/CIRCA graph heads đã smoke-test được, nhưng full run
+gặp FisherZ singular matrix và long-running high-dimensional Train Ticket cases;
+vì vậy chúng chỉ được ghi là attempted trong ledger, không đưa vào bảng chính
+như reproduced SOTA.
 
-Điểm cải tiến mới: external BARO-compatible predictions có `confidence=0.0`
-như placeholder, không phải confidence đã calibration. Arbiter coi zero
-confidence là **missing confidence**, nên không biến nó thành bucket `<0.50>`
-giả; external method vẫn được định tuyến bằng source/predicted-root reliability.
+Artifact chính: `artifacts/rcaeval-official-baro-test-results.json`.
+Dataset SHA-256: `43ae7f20373cf962d3e5756b20178caeaf8791f41a1b0b5b10ced9826877b4d2`.
 
-Artifact xuất thêm `profile_reranker_policy`,
-`profile_reranker_policy_selection`, `profile_reranker_summary`,
-`profile_reranker_shortlist_audit`, `arbiter_selection_summary`,
-`confidence_bucket_reliability_by_method`, `policy_sensitivity_audit`,
-`operating_point_sensitivity_audit` và `arbiter_defense_card` để audit quyết
-định. Policy sensitivity hiện tại:
-`source=86.2%`, `source_root=86.7%`, `source_confidence=84.9%`,
-`source_root_confidence=88.0%`.
+| Method | N | Root Acc | Fault Acc | Root+Fault Acc | Coverage | Accepted precision | Unsafe auto |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Official RCAEval BARO | 468 | 49.8% | 40.2% | 27.1% | 100.0% | 49.8% | 50.2% |
+| Multi-source BARO proxy | 468 | 69.7% | 45.1% | 35.3% | 100.0% | 69.7% | 30.3% |
+| PC-causal | 468 | 71.2% | 44.0% | 37.0% | 100.0% | 71.2% | 28.8% |
+| RCD-or-PC proxy | 468 | 71.2% | 44.0% | 37.0% | 100.0% | 71.2% | 28.8% |
+| TORAI proxy | 468 | 69.7% | 45.1% | 35.3% | 100.0% | 69.7% | 30.3% |
+| **TELCO-MARCO** | 468 | 60.5% | 40.6% | 30.6% | 3.6% | 76.5% | 0.9% |
 
-## 6. Điều kiện để tuyên bố vượt một phương pháp
+So với official BARO, TELCO-MARCO tăng root accuracy **+10.7 điểm %** với paired
+bootstrap CI `[4.5, 16.7]` và exact McNemar `p=7.27e-4`. Fault accuracy chỉ tăng
+0.4 điểm % và CI cắt 0; không claim cải thiện fault classification. So với
+PC-causal, TELCO-MARCO thấp hơn **10.7 điểm %** về root accuracy, nên claim
+đúng là selective safety: chỉ auto-accept 17/468 case, 4 unsafe, tức unsafe
+auto trên toàn split là 0.9%.
 
-Không dùng một point estimate đơn lẻ. Claim hiện tại được giới hạn là **vượt
-BARO-compatible trên RCAEval RE1 metric-only**, chưa phải vượt toàn bộ SOTA.
+Breakdown theo suite:
+
+| Suite | Method | N | Root | Fault | Root+Fault | Coverage | Unsafe |
+|---|---|---:|---:|---:|---:|---:|---:|
+| RE1 | Official BARO | 225 | 73.3% | 57.3% | 42.2% | 100.0% | 26.7% |
+| RE1 | PC-causal | 225 | 83.1% | 54.2% | 48.9% | 100.0% | 16.9% |
+| RE1 | TELCO-MARCO | 225 | 61.8% | 48.9% | 36.0% | 0.0% | 0.0% |
+| RE2 | Official BARO | 180 | 29.4% | 32.8% | 17.8% | 100.0% | 70.6% |
+| RE2 | PC-causal | 180 | 61.1% | 46.7% | 35.0% | 100.0% | 38.9% |
+| RE2 | TELCO-MARCO | 180 | 59.4% | 44.4% | 34.4% | 9.4% | 2.2% |
+| RE3 | Official BARO | 63 | 23.8% | 0.0% | 0.0% | 100.0% | 76.2% |
+| RE3 | PC-causal | 63 | 57.1% | 0.0% | 0.0% | 100.0% | 42.9% |
+| RE3 | TELCO-MARCO | 63 | 58.7% | 0.0% | 0.0% | 0.0% | 0.0% |
+
+RE3 dùng nhãn code-level `f1`--`f5`; các baseline hiện chưa map được fault
+class code-level, vì vậy cột Fault/Root+Fault ở RE3 bằng 0 dù root localization
+vẫn được chấm.
+
+## 6. Public telco case-study artifact
+
+Case study telco thật không được commit dữ liệu thô. Public artifact phải chứa
+timeline/topology/telemetry đã ẩn danh, verdict, evidence refs, SOP/HITL outcome
+và bounded metrics. Repo có validator:
+
+```bash
+python3 -m telco_marco.cli validate-case-study \
+  --case-study examples/telco_case_study.redacted.example.json \
+  --output artifacts/telco-case-study-validation.example.json
+
+# Audit paper-facing RCAEval numbers against JSON artifacts.
+python3 scripts/audit_paper_artifacts.py
+```
+
+Validator kiểm tra `redaction.anonymous=true`, `raw_data_committed=false`, refs
+không treo, telemetry đã đánh dấu redacted, root top-1 nằm trong top-3, outcome
+tồn tại và không có dấu hiệu public leak phổ biến như email, IPv4, chuỗi số dài
+hoặc từ nhạy cảm thường gặp. Artifact blocker hiện tại là
+`artifacts/telco-case-study.pending.json`. Ví dụ trong `examples/` chỉ là schema
+minh họa, không được dùng làm incident thật.
+
+## 7. Điều kiện để tuyên bố vượt một phương pháp
+
+Không dùng một point estimate đơn lẻ. Claim hiện tại được giới hạn là
+**selective-safety trade-off trên RCAEval RE1/RE2/RE3 held-out split và
+root-accuracy gain so với official BARO**, chưa phải vượt toàn bộ SOTA.
 Một claim mạnh cần đồng thời:
 
 1. cùng test split, cùng input telemetry và cùng policy label;
 2. chênh lệch accuracy có paired confidence interval không cắt 0;
 3. exact McNemar `p < 0.05`;
 4. unsafe acceptance không cao hơn baseline;
-5. kết quả lặp lại trên public/operator dataset độc lập nếu muốn claim rộng hơn
-   RE1 metric-only.
+5. kết quả lặp lại trên public/operator dataset độc lập nếu muốn claim rộng hơn.
 
-## 7. Cảnh báo về tính khả giải của benchmark nội bộ
+## 8. Cảnh báo về tính khả giải của benchmark nội bộ
 
 Generator synthetic gán cho mỗi fault class một root signature duy nhất. Do đó
 một baseline `oracle_signature` (đối chiếu đúng signature) đạt 100% trên các tier

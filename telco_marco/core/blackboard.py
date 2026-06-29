@@ -8,9 +8,20 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from telco_marco.core.schemas import (ActionPlan, Argument, Evidence, Hypothesis,
-                                      InformationRequest, ValidationResult,
-                                      RootCauseSet, Verdict)
+from telco_marco.core.schemas import (ActionPlan, AgentChainAudit, Argument,
+                                      ConsensusRobustnessAudit,
+                                      DiagnosticToolAudit,
+                                      Evidence, ExecutionTrace, Hypothesis,
+                                      InformationRequest, LLMArbitrationAdvice,
+                                      LLMCounterfactualAudit,
+                                      LLMObservationInterpretation,
+                                      LLMRiskReview,
+                                      LLMSelfConsistencyVote,
+                                      LLMUsageAudit,
+                                      ProcedureFlow, RootCauseSet,
+                                      SOTAAlignmentCard,
+                                      TimeAlignedObservationProfile,
+                                      ValidationResult, Verdict)
 from telco_marco.core.tacg import TACG
 
 
@@ -30,8 +41,21 @@ class Blackboard:
     hypotheses: Dict[str, Hypothesis] = field(default_factory=dict)
     arguments: List[Argument] = field(default_factory=list)
     verdict: Optional[Verdict] = None
+    agent_chain_audit: Optional[AgentChainAudit] = None
+    consensus_robustness_audit: Optional[ConsensusRobustnessAudit] = None
+    llm_arbitration_advice: Optional[LLMArbitrationAdvice] = None
+    llm_counterfactual_audit: Optional[LLMCounterfactualAudit] = None
+    llm_self_consistency: Optional[LLMSelfConsistencyVote] = None
+    llm_observation_interpretation: Optional[LLMObservationInterpretation] = None
+    llm_usage_audit: Optional[LLMUsageAudit] = None
+    sota_alignment_card: Optional[SOTAAlignmentCard] = None
+    observation_profile: Optional[TimeAlignedObservationProfile] = None
+    diagnostic_tool_audit: Optional[DiagnosticToolAudit] = None
     root_cause_set: Optional[RootCauseSet] = None
     plan: Optional[ActionPlan] = None
+    procedure_flow: Optional[ProcedureFlow] = None
+    execution_trace: Optional[ExecutionTrace] = None
+    llm_risk_review: Optional[LLMRiskReview] = None
     validation: Optional[ValidationResult] = None
     debate_transcript: Optional[str] = None
     operator_brief: Optional[str] = None

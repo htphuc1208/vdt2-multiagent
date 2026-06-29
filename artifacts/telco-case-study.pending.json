@@ -1,0 +1,32 @@
+{
+  "schema": "telco-marco-case-study-readiness-v1",
+  "status": "blocked_by_missing_operator_payload",
+  "generated_date": "2026-06-28",
+  "required_private_inputs": [
+    "one real incident timeline",
+    "anonymized topology with stable node aliases",
+    "alarm/KPI/log snippets with bucketed values",
+    "operator-confirmed verdict or resolution note",
+    "SOP, HITL, or handoff outcome"
+  ],
+  "public_artifact_contract": {
+    "case_study_id": "required",
+    "redaction": {
+      "anonymous": true,
+      "raw_data_committed": false
+    },
+    "timeline": "non-empty list with evidence_refs",
+    "topology": "nodes and edges with anonymized IDs",
+    "telemetry": "redacted evidence rows with stable IDs",
+    "verdict": "root_top1, root_top3, fault_class, accepted, evidence_refs",
+    "operator_outcome": "resolution_confirmed and SOP/HITL/handoff outcome",
+    "bounded_metrics": "root_top1_correct, root_top3_contains, evidence_validity, telemetry_request_usefulness"
+  },
+  "example_artifact": "examples/telco_case_study.redacted.example.json",
+  "validation_command": [
+    "python3 -m telco_marco.cli validate-case-study",
+    "--case-study examples/telco_case_study.redacted.example.json",
+    "--output artifacts/telco-case-study-validation.example.json"
+  ],
+  "claim_policy": "Do not claim operator relevance or real telco case-study performance until a non-example redacted artifact passes validate-case-study."
+}

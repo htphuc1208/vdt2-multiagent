@@ -53,6 +53,21 @@ def test_openai_backend_uses_key_and_explicit_model(monkeypatch):
     assert clients[0].kwargs == {"api_key": "test-openai-key"}
 
 
+def test_openai_backend_applies_timeout_and_retry_env(monkeypatch):
+    clients, _calls = _install_fake_openai(monkeypatch)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-openai-key")
+    monkeypatch.setenv("TELCO_MARCO_LLM_TIMEOUT", "12.5")
+    monkeypatch.setenv("TELCO_MARCO_LLM_MAX_RETRIES", "0")
+
+    get_backend("openai", "cli-model")
+
+    assert clients[0].kwargs == {
+        "api_key": "test-openai-key",
+        "timeout": 12.5,
+        "max_retries": 0,
+    }
+
+
 def test_deepseek_backend_uses_official_base_url(monkeypatch):
     clients, calls = _install_fake_openai(monkeypatch)
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-deepseek-key")
@@ -68,8 +83,21 @@ def test_deepseek_backend_uses_official_base_url(monkeypatch):
         "base_url": "https://api.deepseek.com",
     }
     assert calls[0]["model"] == "deepseek-v4-pro"
-    assert calls[0]["reasoning_effort"] == "high"
+    assert calls[0]["reasoning_effort"] == "max"
     assert calls[0]["extra_body"] == {"thinking": {"type": "enabled"}}
+
+
+def test_deepseek_backend_can_disable_thinking_for_bounded_runs(monkeypatch):
+    clients, calls = _install_fake_openai(monkeypatch)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-deepseek-key")
+    monkeypatch.setenv("TELCO_MARCO_DEEPSEEK_THINKING", "disabled")
+
+    backend = get_backend("deepseek")
+    backend.complete("system", "user", temperature=0.0)
+
+    assert clients[0].kwargs["base_url"] == "https://api.deepseek.com"
+    assert "reasoning_effort" not in calls[0]
+    assert "extra_body" not in calls[0]
 
 
 def test_llm_model_environment_precedes_provider_default(monkeypatch):

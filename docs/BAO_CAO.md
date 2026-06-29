@@ -28,8 +28,8 @@ thiếu bằng chứng thì từ chối tự động hóa, nêu rõ độ bất 
 liệu. Đây là tính chất quan trọng nhất cho một copilot vận hành thật.
 
 Sinh viên trực tiếp khảo sát phương pháp RCA bằng LLM/multi-agent, thiết kế kiến
-trúc EDGAR, cài đặt package Python khoảng **9.154 dòng**, viết **1.700 dòng test**
-(tổng **79 hàm test** trên 5 file), xây dựng simulator
+trúc EDGAR, cài đặt package Python khoảng **16.441 dòng**, viết **2.879 dòng test**
+(tổng **97 hàm test** trên 5 test file), xây dựng simulator
 telco, các benchmark an toàn, adapter dữ liệu, CLI/demo, HTML report và tài liệu
 bảo vệ.
 
@@ -40,22 +40,34 @@ bảo vệ.
 ### 2.1. Kiến trúc hệ thống
 
 TELCO-MARCO tuân theo vòng lặp **EDGAR**: Evidence → Diagnosis → Grounded
-Arbitration → Remediation.
+Arbitration → Remediation. Điểm neo thiết kế là **xử lý sự cố end-to-end**:
+RCA không đứng một mình, mà phải sinh ra quyết định vận hành an toàn, kế hoạch
+khắc phục, kiểm chứng sau xử lý và brief bàn giao cho NOC.
 
 ```text
 Orchestration: Coordinator / EDGAR state machine
 Perception:    Alarm · KPI · Log · Topology agents       → typed Evidence
-Reasoning:     Causal Analyst · Hypothesis Generator
-               Prosecutor · Defender · Verifier (GVL)
-               Evidence Acquisition Agent                → telemetry requests
+Reasoning:     DiagnosticToolAgent · LLMHypothesisAgent primary
+               Causal/Hypothesis fallback
+               Prosecutor · Defender · LLMStructuredCritic
+               LLMArbitrationAdvisor · LLMCounterfactualAudit · Verifier (GVL)
+               LLMEvidencePlanner · Evidence Acquisition fallback → telemetry requests
 Consensus:     Judge (EWAC-U) · Reliability Arbiter       → Verdict / Abstain
 Knowledge:     SOP Retriever · Ticket-History Retriever
-Action:        Remediation Planner · Risk/Safety (HITL) · Validation
-Blackboard:    TACG + Evidence + Hypothesis + debate transcript + trace
+Action:        LLM/SOP Planner · ProcedureFlow · Risk/Safety (HITL)
+               sandbox ToolExecution · Validation
+LLM Layer:     Primary diagnosis · SOP planning · Debate renderer · NOC brief
+Blackboard:    TACG + Evidence + Hypothesis + debate transcript + execution trace
 ```
 
 Các tác tử không chat tự do mà đọc/ghi qua **Blackboard**, nên mọi kết luận đều
-trả lời được: ai tạo ra, dựa trên evidence nào, ở vòng lặp nào.
+trả lời được: ai tạo ra, dựa trên evidence nào, ở vòng lặp nào. Khi bật API,
+LLM được dùng như **bộ não chẩn đoán/lập kế hoạch chính**: sinh hypothesis bằng
+JSON có evidence refs, có thể chạy self-consistency nhiều mẫu với
+`--llm-samples`, và chọn/combine SOP plan. Tuy nhiên LLM không thay Judge,
+Verifier hay safety gate; output phải trích evidence/SOP ID thật, qua GVL/EWAC,
+ProcedureFlow, HITL và sandbox `ExecutionTrace` trước khi Validation được phép
+báo phục hồi.
 
 Để bám đúng mục tiêu **hỗ trợ xử lý sự cố mạng viễn thông**, mỗi pha EDGAR được
 thiết kế tương ứng một bước trong workflow NOC:
@@ -63,10 +75,11 @@ thiết kế tương ứng một bước trong workflow NOC:
 | Bước xử lý sự cố | Agent/chức năng chính | Đầu ra vận hành |
 |---|---|---|
 | Thu thập tín hiệu | Alarm/KPI/Log/Topology agents | Evidence có ID, timestamp, node, modality |
-| Khoanh vùng nguyên nhân | TACG + Causal Analyst + Hypothesis Generator | Danh sách root-cause hypothesis có causal path |
+| Khoanh vùng nguyên nhân | LLMHypothesisAgent + TACG fallback | Danh sách root-cause hypothesis có causal path |
 | Kiểm chứng trước khi hành động | Prosecutor/Defender/Verifier + EWAC-U | Verdict accept/abstain kèm confidence, uncertainty, lý do |
-| Thiếu dữ liệu | Evidence Acquisition Agent | `InformationRequest` hỏi đúng telemetry cần bổ sung |
-| Khắc phục an toàn | SOP Retriever + Planner + Risk/HITL + Validation | Action plan có rollback, approval state, kết quả xác thực |
+| Thiếu dữ liệu | LLMEvidencePlanner + Evidence Acquisition fallback | `InformationRequest` hỏi đúng telemetry cần bổ sung |
+| Khắc phục an toàn | LLM/SOP Planner + ProcedureFlow + Risk/HITL + ToolExecution + Validation | Action plan, rollback, approval state, execution trace, kết quả xác thực |
+| Bàn giao ca trực | LLMIncidentBriefAgent | Brief NOC: trạng thái, root cause, evidence refs, next steps, HITL |
 
 ### 2.2. Điểm mới của phương pháp
 
@@ -81,6 +94,15 @@ thiết kế tương ứng một bước trong workflow NOC:
   fault signature và đủ bằng chứng; khi thiếu evidence, hệ thống sinh
   `InformationRequest` (xếp theo expected information gain) và **tái chẩn đoán**
   khi dữ liệu mới đến.
+- **LLM active evidence planning:** với backend thật, `LLMEvidencePlannerAgent`
+  chọn node/modality cần query tiếp theo từ danh sách node hợp lệ; request sai
+  node/kind bị loại, deterministic acquisition chỉ còn là fallback.
+- **TimeAlignedObservationProfile:** fusion agent gom alarm/KPI/log theo node,
+  chuẩn hóa onset thời gian, modality coverage, metric-family strength và
+  downstream support; đây là “perception tool” nhẹ để cạnh tranh hướng TAMO.
+- **DiagnosticToolAudit:** toolbench trước LLM gồm root localization,
+  fault-classification, SOP matching và propagation/counterfactual support; LLM
+  nhận tool outputs này trong context nhưng Judge/GVL vẫn quyết định.
 - **Reliability-Calibrated Expert Arbiter:** học từ calibration/history xem RCA
   expert nào đáng tin theo source, predicted root và confidence bucket; dùng
   Wilson lower bound để tránh overfit bucket nhỏ, rồi đóng băng policy trên
@@ -89,6 +111,58 @@ thiết kế tương ứng một bước trong workflow NOC:
   đúng thường nằm trong top-k nhưng không phải top-1; reranker học trên
   calibration split độ tin cậy của ứng viên theo source/root/fault/rank, chọn
   lại root trong shortlist mà không dùng nhãn test.
+- **Calibration-only Fault-Class Corrector:** sau khi chọn root, hệ thống học
+  từ calibration các pattern `source/root/fault/method` thường bị nhầm sang fault
+  class nào; chỉ sửa nhãn fault khi bucket đủ support, không đổi root và không
+  bật automation.
+- **AgentChainAudit + ProcedureFlow:** mỗi verdict có audit weighted-vote kiểu
+  mABC nhưng dựa trên evidence/EWAC, và mỗi plan phải compile thành SOP flow có
+  precondition, rollback, HITL và validation gate giống tinh thần
+  Flow-of-Action/MAS-SLM.
+- **LLM-first observation/diagnosis/arbitration/planning/safety:** với backend thật,
+  `LLMObservationFusionAgent` diễn giải profile đa nguồn,
+  `LLMHypothesisAgent` là đường chẩn đoán chính, `LLMStructuredCriticAgent`
+  thêm phản biện có cấu trúc, `LLMArbitrationAdvisorAgent` đưa ranking advice
+  làm thành phần EWAC `LA`, `LLMCounterfactualAuditAgent` stress-test verdict
+  đã accept và chỉ được tăng uncertainty/thêm rebuttal/yêu cầu telemetry, còn
+  `LLMRemediationPlannerAgent` là đường lập kế hoạch SOP chính;
+  `LLMRiskReviewerAgent` chỉ được tăng risk/bắt HITL/block.
+  Rule-based chỉ còn là adapter, fallback hoặc guardrail. LLM tạo phương án,
+  còn hệ thống kiểm chứng và khóa an toàn.
+- **Sandbox ExecutionTrace:** sau ProcedureFlow, `ToolExecutionAgent` sinh trace
+  từng bước `executed/blocked/skipped` và tool giả lập (`read_observability`,
+  `simulated_remediation`, `handoff_ticket`). Khi có backend thật, LLM tool
+  router chọn tool từ whitelist cho từng SOP step; tool/index lạ bị loại.
+  Validation chỉ được báo success khi có execution certificate hợp lệ.
+- **Safe SOP-DRAFT fallback:** nếu không có SOP khớp long-tail fault, hệ thống
+  dùng `LLMProvisionalSOPDraftAgent` để sinh thủ tục tạm thời chỉ gồm
+  read-only checks + handoff/escalation + safety hold; mọi bước corrective bị
+  loại và validation recovery bị chặn cho tới khi có SOP/human approval.
+- **Planner SLM distillation:** CLI `export-planner-distill` sinh JSONL SFT/RFT
+  từ EDGAR trace + SOP + ProcedureFlow + ExecutionTrace, gồm prompt không chứa
+  ground truth, completion kế hoạch xử lý và reward grounding/safety để huấn
+  luyện SLM nội bộ.
+- **SOTA alignment card:** mỗi run sinh scorecard runtime map artifact hiện có
+  sang TAMO, mABC, MAS-SLM và Flow-of-Action; nhờ vậy claim SOTA-facing có bằng
+  chứng trực tiếp trong report.
+- **SOTA-readiness aggregate:** CLI `evaluate-sota-readiness` chạy nhiều
+  incident và tổng hợp present/partial/missing rate cho từng hướng SOTA cùng
+  coverage của artifact (`LLMUsageAudit`, `SOTAAlignmentCard`, `ExecutionTrace`,
+  `ProcedureFlow`), tạo JSON có thể đính kèm báo cáo. JSON này kèm
+  `sota_defense_card`: mỗi claim có evidence, caveat và lệnh tái lập.
+- **SOTA-family proxy ablation:** CLI `evaluate-sota-ablation` so sánh full
+  TELCO-MARCO với các proxy thiếu cơ chế TAMO/mABC/MAS-SLM/Flow-of-Action để
+  chứng minh giá trị của tổ hợp perception–consensus–workflow–SOP safety.
+- **Demo bundle:** CLI `export-demo-bundle` đóng gói `index.html` landing page,
+  report HTML/text, `sota_readiness.json`, `sota_ablation.json`,
+  `SOTA_CLAIMS.md`, `METHOD_CARD.md`, `DEFENSE_QA.md`, planner distill JSONL
+  và manifest tái lập vào một thư mục để nộp/bảo vệ.
+- **LLM usage audit:** mỗi run tóm tắt agent LLM nào active/fallback và guardrail
+  nào bảo vệ output; chứng minh hệ thống khai thác LLM mạnh nhưng có kiểm soát.
+- **Incident-handling contract:** mọi verdict phải có “đầu ra vận hành” đi kèm:
+  accept thì có action plan + rollback + validation; abstain thì có uncertainty
+  và `InformationRequest`; metric-only thì chỉ hỗ trợ chẩn đoán, không tự động
+  khắc phục nếu thiếu alarm/log hoặc HITL.
 
 ```text
 C(H) = w₁E + w₂S + w₃G + w₄P + w₅T + w₆K − w₇R − w₈(1−V) − w₉U
@@ -103,7 +177,14 @@ chưa có bằng chứng độc lập.
 ### 2.3. Công nghệ và quy trình
 
 - Python 3.13; backend offline `MockLLM` (mặc định, tất định), tùy chọn
-  OpenAI/DeepSeek API qua biến môi trường.
+  OpenAI/DeepSeek API qua biến môi trường. Khi chọn DeepSeek, cấu hình mặc định
+  dùng `deepseek-v4-pro` với thinking enabled và `reasoning_effort=max`.
+- LLM được dùng ở 12 điểm có kiểm soát: observation-profile interpretation,
+  primary hypothesis generation, self-consistency diagnosis sampling,
+  structured arbitration critique, arbitration ranking advice, active evidence
+  planning, SOP-grounded remediation planning, SOP-gap drafting,
+  tightening-only risk review, sandbox tool routing, grounded debate transcript
+  và execution-aware operator brief/planner distillation.
 - NetworkX cho TACG; CLI, Streamlit, HTML report, PNG visualization.
 - Adapter FM/PM/CMDB JSON; `BufferedTelemetryProvider` mô phỏng dữ liệu đến muộn.
 - Protocol benchmark JSONL: xóa ground truth trước inference, ghi SHA-256 dataset.
@@ -114,14 +195,15 @@ chưa có bằng chứng độc lập.
 
 | Thành phần | Kết quả |
 |---|---|
-| Hệ thống agent | Orchestrator, Blackboard, TACG, EWAC-U, GVL, debate, planner, validation, evidence acquisition |
+| Hệ thống agent | Orchestrator, Blackboard, TimeAlignedObservationProfile, DiagnosticToolAudit, LLM observation fusion, TACG, EWAC-U, GVL, AgentChainAudit, ConsensusRobustnessAudit, LLM counterfactual audit, debate, LLM/SOP planner, LLM risk review, ProcedureFlow, ToolExecution, validation, evidence acquisition, LLM usage audit, SOTA alignment card |
 | Simulator telco | 9 fault classes (transport, cell, core NF, PRB, fibre, power, config, NG signalling, DNS) |
 | Noise model | 8 mô hình + hard composite (dropped alarm, duplicate storm, clock skew, …) |
 | Safety | Abstain khi thiếu bằng chứng, HITL per-step, rollback, validation không đọc ground truth |
-| Benchmark | risk-coverage, statistical risk-bound, active acquisition, concurrent-fault, JSONL protocol |
-| Public RCAEval | RE1 OB/SS/TT adapter, BARO-compatible predictions, reliability-calibrated expert arbiter |
-| Demo | CLI `run / evaluate / evaluate-active / evaluate-risk / evaluate-concurrent`, HTML report, TACG viz |
-| Kiểm thử | 79 hàm test/5 file, tất cả pass |
+| Benchmark | risk-coverage, statistical risk-bound, active acquisition, concurrent-fault, SOTA-readiness aggregate, SOTA-family proxy ablation, JSONL protocol, planner SFT/RFT export |
+| Public RCAEval | RE1/RE2/RE3 adapter, 735 case import, official BARO bridge, baseline comparison artifact |
+| LLM hỗ trợ vận hành | Diagnostic tool outputs in LLM context, LLM observation interpretation, LLM-first hypothesis generation, bounded self-consistency vote, structured critique, arbitration advice, counterfactual verdict stress-test, active evidence planning, SOP planning/SOP-gap drafting, tightening-only risk review, tool routing, grounded debate transcript, execution-aware NOC operator brief |
+| Demo | CLI `run / evaluate / evaluate-active / evaluate-risk / evaluate-concurrent / evaluate-sota-readiness / evaluate-sota-ablation / export-demo-bundle`, HTML report, TACG viz |
+| Kiểm thử | Unit/integration tests cho agent, RCAEval import, benchmark, CLI và LLM metering |
 
 Ví dụ end-to-end (sự cố DNS):
 
@@ -129,6 +211,15 @@ Ví dụ end-to-end (sự cố DNS):
 VERDICT: ACCEPT CORE-DNS1 (conf=0.83, margin=0.61, verified=True, U=0.0)
 REMEDIATION: verify DNS → failover → flush cache → restore primary
 VALIDATION: SUCCESS
+```
+
+Ví dụ execution trace trong report:
+
+```text
+EXECUTION TRACE: status=executed
+1. executed tool=read_observability
+2. executed tool=simulated_remediation
+3. executed tool=simulated_remediation
 ```
 
 Ví dụ HITL chặn bước rủi ro cao:
@@ -143,8 +234,9 @@ VALIDATION: BLOCKED — not all high-risk steps approved.
 ## 4. ĐÁNH GIÁ HIỆU QUẢ
 
 > Tất cả số liệu dưới đây tái lập được bằng CLI/artifact trong repo. Các kết quả
-> public RCAEval được giới hạn đúng phạm vi: RE1 metric-only và BARO-compatible
-> baseline, chưa tuyên bố vượt toàn bộ SOTA.
+> public RCAEval được giới hạn đúng phạm vi artifact: RE1/RE2/RE3 held-out 468
+> case, official BARO reproduced và các proxy baseline case-aligned; chưa tuyên
+> bố vượt toàn bộ SOTA hoặc dữ liệu operator.
 
 ### 4.1. Accuracy trên simulator — và một baseline trung thực
 
@@ -216,59 +308,50 @@ N=20, seed=7, mỗi incident có 2 root độc lập: exact root-set 100%, phát
 multi-root 100%, **safe escalation 100% (20/20)**, **unsafe single-root accept
 0%**. Hệ thống không “gộp đại” thành một root mà tách/escalate.
 
-### 4.5. Public benchmark RCAEval RE1
+### 4.5. Public benchmark RCAEval RE1/RE2/RE3
 
-Trên RCAEval RE1 metric-only, hệ thống dùng Profile-EWAC để xếp hạng root và
-**abstain automation** vì thiếu alarm/log độc lập. Đầu tiên, trên OB+SS
-(150 held-out test case), TELCO-MARCO Profile-EWAC đạt **84.0%** root accuracy
-so với **78.0%** của BARO public baseline; delta +6.0 điểm %, paired bootstrap
-CI `[0.7, 11.3]`, exact McNemar `p=0.049`.
+RCAEval được import đủ 9 dataset public: 735 case, trong đó 468 held-out test
+case. Official RCAEval BARO được chạy từ commit `5e96b70`, sinh 468/468
+prediction và 0 failure. Các graph head official PC/CIRCA đã smoke-test được,
+nhưng full run gặp FisherZ singular matrix và một số case Train Ticket nhiều
+metric chạy quá lâu, nên chỉ ghi là attempted, không đưa vào bảng chính như
+reproduced SOTA.
 
-Để khai thác cả OB+SS+TT (225 held-out test case), hệ thống thêm
-**calibration-CV-selected shortlist reranker** cho TELCO-MARCO: chọn cấu hình
-trên calibration split rồi chọn lại root trong top-5 bằng combined log-odds trên
-`source_root_fault`, `source_root`, `source_rank`. Sau đó
-Reliability-Calibrated Expert Arbiter chọn giữa BARO-compatible, TELCO-MARCO gốc
-và TELCO-MARCO reranked:
+Artifact chính:
+`artifacts/rcaeval-official-baro-test-results.json`.
 
-| Phương pháp | Root Acc | Fault Acc | Coverage automation | Unsafe auto-accept |
-|---|---:|---:|---:|---:|
-| BARO-compatible | 73.3% | 56.0% | 100.0% | 26.7% |
-| TELCO-MARCO Profile-EWAC | 75.6% | 54.2% | 0.0% | 0.0% |
-| TELCO-MARCO reranked | 86.2% | 55.6% | 0.0% | 0.0% |
-| **Reliability-Calibrated Expert Arbiter** | **88.0%** | **55.6%** | **0.0%** | **0.0%** |
+| Phương pháp | N | Root Acc | Fault Acc | Root+Fault Acc | Coverage | Unsafe auto |
+|---|---:|---:|---:|---:|---:|---:|
+| Official RCAEval BARO | 468 | 49.8% | 40.2% | 27.1% | 100.0% | 50.2% |
+| Multi-source BARO proxy | 468 | 69.7% | 45.1% | 35.3% | 100.0% | 30.3% |
+| PC-causal | 468 | 71.2% | 44.0% | 37.0% | 100.0% | 28.8% |
+| RCD-or-PC proxy | 468 | 71.2% | 44.0% | 37.0% | 100.0% | 28.8% |
+| TORAI proxy | 468 | 69.7% | 45.1% | 35.3% | 100.0% | 30.3% |
+| **TELCO-MARCO** | 468 | 60.5% | 40.6% | 30.6% | 3.6% | 0.9% |
 
-So với BARO-compatible, arbiter tăng **+14.7 điểm %**, CI `[8.9, 20.4]`,
-McNemar `p≈1.96e-6`; so với TELCO-MARCO gốc, tăng **+12.4 điểm %**, CI
-`[7.6, 17.3]`, `p≈4.26e-6`; so với reranker standalone, tăng **+1.8 điểm %**,
-CI `[0.4, 3.6]`, McNemar `p=0.125`. Artifact benchmark ghi
-`profile_reranker_policy`, `profile_reranker_policy_selection`,
-`profile_reranker_shortlist_audit`, `arbiter_selection_summary`,
-`policy_sensitivity_audit`,
-`operating_point_sensitivity_audit` và
-`arbiter_defense_card`; mode `auto` chọn policy
-bằng 5-fold CV chỉ trên calibration split, đạt 86.2% root accuracy, vẫn cao hơn
-BARO-compatible 73.3% (`p≈8.17e-5`). Claim được giới hạn: **vượt
-BARO-compatible trên RE1 metric-only**, chưa tuyên bố vượt toàn bộ SOTA trên
-RE2/RE3/operator.
+So với official BARO, TELCO-MARCO tăng root accuracy **+10.7 điểm %**, CI
+`[4.5, 16.7]`, McNemar `p=7.27e-4`. Fault accuracy gần như hòa (+0.4 điểm %,
+CI cắt 0). So với PC-causal, TELCO-MARCO thấp hơn **10.7 điểm %** về root
+accuracy. Claim đúng là **selective safety**: hệ thống chỉ auto-accept 17/468
+case, precision trên accepted case 76.5%, unsafe auto toàn split 0.9%.
 
 ### 4.6. Đối chiếu tiêu chí hội đồng
 
 | Tiêu chí | Điểm nhấn | Minh chứng tái lập |
 |---|---|---|
 | Độ khó | RCA telco đa nguồn, cascading, alarm storm, thiếu telemetry, safety | EDGAR, TACG, GVL, mixed_safety benchmark |
-| Quy mô | End-to-end system + simulator + benchmark an toàn + public RCAEval + 79 test | `cli evaluate*`, `import-rcaeval`, ablation, test suite |
-| Sáng tạo | TACG + EWAC-U + GVL + active acquisition + reliability arbiter (không phải voting) | risk-coverage, RCAEval, defense card |
-| Hoàn thiện | Chạy offline/LLM, verdict→plan→validation, HITL, abstain | CLI demo, HTML/TACG viz |
-| Bảo vệ | Claim trung thực: vượt BARO-compatible trên RE1 metric-only, chưa claim SOTA rộng | CI, McNemar, sensitivity audits, `arbiter_defense_card`, hạn chế RE2/RE3/operator |
+| Quy mô | End-to-end system + simulator + benchmark an toàn + SOTA-readiness/ablation aggregate + demo bundle + public RCAEval + planner distill + test suite | `cli evaluate*`, `evaluate-sota-readiness`, `evaluate-sota-ablation`, `export-demo-bundle`, `import-rcaeval`, `export-planner-distill`, ablation, test suite |
+| Sáng tạo | LLM-first observation/diagnosis/arbitration-advice/counterfactual-audit/evidence-planning/remediation/risk-review + TimeAlignedObservationProfile + DiagnosticToolAudit + TACG + EWAC-U + GVL + active acquisition + AgentChainAudit + ConsensusRobustnessAudit + ProcedureFlow/SOP-DRAFT + ExecutionTrace + SLM distill + reliability arbiter | risk-coverage, RCAEval, defense card, report artifacts |
+| Hoàn thiện | Chạy offline/DeepSeek/OpenAI, verdict→procedure flow→plan→sandbox execution→validation, HITL, abstain | CLI demo, HTML/TACG viz, execution trace |
+| Bảo vệ | Claim trung thực: selective-safety trên RCAEval RE1/RE2/RE3 và root gain so với official BARO, chưa claim SOTA rộng | CI, McNemar, artifact JSON, ledger hạn chế LLM/operator |
 
 ---
 
 ## 5. KẾT LUẬN
 
-Đề tài hoàn thành prototype multi-agent RCA cho mạng viễn thông với pipeline đầy
+Đề tài hoàn thành prototype multi-agent incident-handling cho mạng viễn thông với pipeline đầy
 đủ: evidence ingestion → causal diagnosis → adversarial consensus → verification →
-active acquisition → remediation → validation. Tính mới nằm ở việc biến RCA từ
+active acquisition → remediation → validation → operator handoff. Tính mới nằm ở việc biến RCA từ
 “LLM trả lời trực tiếp” thành “**giả thuyết có thể bị phản bác**”, kiểm chứng bằng
 topology, fault signature, temporal/counterfactual propagation và uncertainty gate.
 
@@ -277,20 +360,27 @@ benchmark giải được bằng chữ ký lỗi (một baseline tra bảng cũn
 không phải bằng chứng vượt trội. Giá trị đo được và tái lập của hệ thống là **an
 toàn chọn lọc**: 0% unsafe acceptance qua EWAC-U gate (so với 13–17% nếu chỉ dùng
 điểm số), ngăn 30% chấp nhận sai khi mất bằng chứng gốc, khôi phục 100% khi
-telemetry đến muộn, escalate an toàn 100% với lỗi đồng thời, và đạt 88.0% root
-accuracy trên public RCAEval RE1 OB+SS+TT so với 73.3% của BARO-compatible.
+telemetry đến muộn, escalate an toàn 100% với lỗi đồng thời, và trên public
+RCAEval held-out 468 case đạt 60.5% root / 40.6% fault / 30.6% root+fault với
+3.6% coverage và 0.9% unsafe auto. Official BARO đạt 49.8% root nhưng có 50.2%
+unsafe auto; PC-causal đạt 71.2% root nhưng 28.8% unsafe auto.
 
 **Hạn chế:** (1) benchmark simulator hiện giải được bằng chữ ký lỗi do
 generator/verifier dùng chung bảng profile — cần dataset thật hoặc chữ ký
-nhiễu/biến dạng để thử thách hơn; (2) public result mới là RCAEval RE1
-metric-only và mới so với BARO-compatible, chưa phải RE2/RE3 multi-source hoặc
-dữ liệu operator; (3) mapping chữ ký lỗi chủ yếu theo profile, chưa học
+nhiễu/biến dạng để thử thách hơn; (2) public result đã có RE1/RE2/RE3 và
+official BARO, nhưng chưa có TAMO/FoA/mABC hoặc official PC/CIRCA full artifact
+case-aligned; dữ liệu operator vẫn thiếu; (3) mapping chữ ký lỗi chủ yếu theo profile, chưa học
 embedding; (4) khi mất hoàn toàn bằng chứng gốc và không có nguồn telemetry bổ
 sung, hệ thống không thể (và không nên) tự kết luận.
 
-**Hướng phát triển:** nối adapter vào FM/PM/CMDB thật; mở rộng RCAEval
-RE2/RE3 và thêm published baselines; thay tra bảng chữ ký bằng phân loại học từ dữ liệu; mở rộng remediation
-khép kín có sandbox và HITL từng bước.
+**Hướng phát triển:** nối adapter vào FM/PM/CMDB thật; thêm published baselines
+case-aligned và case study telco ẩn danh. LLM matrix thật đã có tại
+`artifacts/llm-matrix.json` cho scope diagnosis/GVL single-iteration; blocker
+public còn lại là payload operator đã redaction, ghi tại
+`artifacts/telco-case-study.pending.json`. Thay tra bảng chữ ký bằng phân loại
+học từ dữ liệu/ticket history; dùng LLM mạnh hơn cho primary diagnosis, SOP
+planning, operator handoff/tool-use nhưng vẫn giữ evidence-or-abstain; mở rộng
+remediation khép kín có sandbox và HITL từng bước.
 
 ---
 
@@ -304,6 +394,7 @@ Point Detection," 2024.
 
 [3] CloudThinker / LLM-based Agents for Incident RCA — khảo sát multi-agent RCA.
 
-[4] mABC, TAMO, Flow-of-Action — các hệ multi-agent/consensus cho RCA.
+[4] TAMO, mABC, Flow-of-Action, MAS-SLM — các hướng SOTA về tool-assisted,
+multi-agent consensus, SOP-constrained RCA và telecom troubleshooting.
 
 [5] 3GPP TS 28.5xx — Fault & Performance Management cho mạng 5G.

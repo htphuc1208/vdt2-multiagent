@@ -1,0 +1,1 @@
+{"accepted": true, "case_id": "RCAEval-RE1-OB-adservice_cpu-3", "confidence": 0.0, "fault_class": "cpu", "latency_ms": 5348.268409999946, "method": "rcaeval_pc_randomwalk", "root": "cartservice", "roots": ["cartservice"]}

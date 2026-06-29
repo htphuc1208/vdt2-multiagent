@@ -120,6 +120,154 @@ def test_evaluate_concurrent_reports_safe_escalation(capsys):
     assert "unsafe single accept   : 0.0%" in output
 
 
+def test_evaluate_sota_readiness_exports_artifact(tmp_path, capsys):
+    artifact = tmp_path / "sota-readiness.json"
+
+    cli.main([
+        "evaluate-sota-readiness",
+        "--trials", "3",
+        "--seed", "11",
+        "--output", str(artifact),
+        "--llm-provider", "mock",
+    ])
+
+    output = capsys.readouterr().out
+    assert "SOTA readiness evaluation" in output
+    assert "TAMO-style multimodal perception" in output
+    assert "Flow-of-Action SOP constraint" in output
+    assert "Defense-card claims" in output
+    assert "SOTA readiness JSON written" in output
+
+    result = json.loads(artifact.read_text())
+    summary = result["summary"]
+    assert summary["trials"] == 3
+    assert summary["mean_readiness_score"] >= 0.75
+    assert summary["artifact_coverage"]["sota_alignment_card"] == 1.0
+    assert summary["artifact_coverage"]["llm_usage_audit"] == 1.0
+    assert summary["artifact_coverage"]["diagnostic_tool_audit"] == 1.0
+    assert summary["artifact_coverage"]["consensus_robustness_audit"] == 1.0
+    assert {
+        "TAMO-style multimodal perception",
+        "mABC-style multi-agent consensus",
+        "MAS-SLM telecom troubleshooting workflow",
+        "Flow-of-Action SOP constraint",
+    } <= set(summary["direction_summary"])
+    defense = result["sota_defense_card"]
+    assert "claim_scope" in defense
+    assert len(defense["claims"]) >= 5
+    assert all(
+        {"claim", "evidence", "caveat", "reproduce"} <= set(claim)
+        for claim in defense["claims"]
+    )
+    assert any("TAMO" in claim["claim"] for claim in defense["claims"])
+    assert any("Flow-of-Action" in claim["claim"] for claim in defense["claims"])
+
+
+def test_evaluate_sota_ablation_exports_proxy_rows(tmp_path, capsys):
+    artifact = tmp_path / "sota-ablation.json"
+
+    cli.main([
+        "evaluate-sota-ablation",
+        "--trials", "6",
+        "--seed", "11",
+        "--output", str(artifact),
+    ])
+
+    output = capsys.readouterr().out
+    assert "SOTA-family proxy ablation" in output
+    assert "no_TAMO_proxy_single_agent_rag" in output
+    assert "no_FoA_proxy_relaxed_safety_gates" in output
+    assert "SOTA ablation JSON written" in output
+
+    result = json.loads(artifact.read_text())
+    rows = {row["method"]: row for row in result["rows"]}
+    assert "full_telco_marco" in rows
+    assert "no_mABC_proxy_flat_vote" in rows
+    assert "no_MAS_SLM_proxy_signature_only" in rows
+    assert result["defense"]["full_method"] == "full_telco_marco"
+    assert result["defense"]["deltas_vs_full"]
+    assert rows["full_telco_marco"]["e2e_workflow_success"] >= 0.0
+
+
+def test_export_demo_bundle_writes_manifest_and_artifacts(tmp_path, capsys):
+    bundle = tmp_path / "bundle"
+
+    cli.main([
+        "export-demo-bundle",
+        "--output-dir", str(bundle),
+        "--scenario", "8",
+        "--seed", "42",
+        "--readiness-trials", "1",
+        "--ablation-trials", "3",
+        "--distill-trials", "2",
+        "--llm-provider", "mock",
+    ])
+
+    output = capsys.readouterr().out
+    assert "Demo bundle written" in output
+    expected = {
+        "incident_report.txt",
+        "incident_report.html",
+        "sota_readiness.json",
+        "sota_ablation.json",
+        "SOTA_CLAIMS.md",
+        "METHOD_CARD.md",
+        "DEFENSE_QA.md",
+        "TELCO_MARCO_PAPER.tex",
+        "SOTA_DEFENSE_CARD.md",
+        "planner_distill.jsonl",
+        "index.html",
+        "manifest.json",
+    }
+    assert expected <= {path.name for path in bundle.iterdir()}
+    manifest = json.loads((bundle / "manifest.json").read_text())
+    assert manifest["schema"] == "telco-marco-demo-bundle-v1"
+    assert manifest["incident"]["scenario"] == 8
+    assert manifest["summary"]["distill_records"] >= 1
+    assert set(manifest["files"]) == {
+        "incident_report_text",
+        "incident_report_html",
+        "sota_readiness_json",
+        "sota_ablation_json",
+        "sota_claims_markdown",
+        "method_card_markdown",
+        "defense_qa_markdown",
+        "scientific_paper_latex",
+        "sota_defense_card_markdown",
+        "planner_distill_jsonl",
+        "bundle_index_html",
+    }
+    readiness = json.loads((bundle / "sota_readiness.json").read_text())
+    assert "sota_defense_card" in readiness
+    claims = (bundle / "SOTA_CLAIMS.md").read_text()
+    assert "TELCO-MARCO SOTA-facing claim ledger" in claims
+    assert "SOTA-family proxy ablation" in claims
+    method = (bundle / "METHOD_CARD.md").read_text()
+    assert "TELCO-MARCO Method Card" in method
+    assert "Tools observe" in method
+    assert "Tiệm cận SOTA" in method
+    qa = (bundle / "DEFENSE_QA.md").read_text()
+    assert "TELCO-MARCO Defense Q&A" in qa
+    assert "How is it aligned with TAMO" in qa
+    assert "ConsensusRobustnessAudit" in qa
+    paper = (bundle / "TELCO_MARCO_PAPER.tex").read_text()
+    assert "\\documentclass[10pt,twocolumn]{article}" in paper
+    assert "RCAEval RE1/RE2/RE3" in paper
+    assert "Official RCAEval BARO" in paper
+    defense_card = (bundle / "SOTA_DEFENSE_CARD.md").read_text()
+    assert "SOTA defense card" in defense_card
+    assert "Luận điểm 30 giây" in defense_card
+    index = (bundle / "index.html").read_text()
+    assert "TELCO-MARCO Demo Bundle" in index
+    assert "METHOD_CARD.md" in index
+    assert "DEFENSE_QA.md" in index
+    assert "SOTA_CLAIMS.md" in index
+    assert "TELCO_MARCO_PAPER.tex" in index
+    assert "SOTA_DEFENSE_CARD.md" in index
+    assert "incident_report.html" in index
+    assert "SOTA ALIGNMENT CARD" in (bundle / "incident_report.txt").read_text()
+
+
 def test_benchmark_export_and_dataset_evaluation(tmp_path, capsys):
     dataset = tmp_path / "fixture.jsonl"
     artifact = tmp_path / "results.json"
@@ -145,6 +293,123 @@ def test_benchmark_export_and_dataset_evaluation(tmp_path, capsys):
     result = json.loads(artifact.read_text())
     assert result["protocol"]["label_isolation"] is True
     assert result["dataset"]["case_count"] > 0
+
+
+def test_evaluate_llm_matrix_cli_writes_artifact(tmp_path, monkeypatch, capsys):
+    dataset = tmp_path / "fixture.jsonl"
+    artifact = tmp_path / "matrix.json"
+    pricing = tmp_path / "pricing.json"
+    pricing.write_text(json.dumps({
+        "openai:gpt-4o-mini": {
+            "input_per_1m": 0.1,
+            "output_per_1m": 0.2,
+        }
+    }))
+    monkeypatch.setattr(cli, "get_backend", lambda provider, model: MockLLM())
+
+    cli.main([
+        "benchmark-export",
+        "--output", str(dataset),
+        "--trials", "4",
+        "--seed", "37",
+        "--calibration-fraction", "0.0",
+    ])
+    cli.main([
+        "evaluate-llm-matrix",
+        "--dataset", str(dataset),
+        "--providers", "openai:gpt-4o-mini",
+        "--case-limit", "2",
+        "--pricing-file", str(pricing),
+        "--output", str(artifact),
+    ])
+
+    output = capsys.readouterr().out
+    assert "LLM provider matrix" in output
+    result = json.loads(artifact.read_text())
+    row = result["providers"]["openai:gpt-4o-mini"]
+    assert row["calls"] > 0
+    assert row["estimated_cost_per_incident_usd"] > 0.0
+
+
+def test_evaluate_llm_matrix_cli_rejects_incomplete_pricing(tmp_path, monkeypatch):
+    dataset = tmp_path / "fixture.jsonl"
+    pricing = tmp_path / "pricing.json"
+    pricing.write_text(json.dumps({
+        "openai:gpt-4o-mini": {
+            "input_per_1m": 0.0,
+            "output_per_1m": 0.2,
+        }
+    }))
+    monkeypatch.setattr(cli, "get_backend", lambda provider, model: MockLLM())
+
+    cli.main([
+        "benchmark-export",
+        "--output", str(dataset),
+        "--trials", "2",
+        "--seed", "37",
+        "--calibration-fraction", "0.0",
+    ])
+
+    with pytest.raises(SystemExit, match="Pricing file error"):
+        cli.main([
+            "evaluate-llm-matrix",
+            "--dataset", str(dataset),
+            "--providers", "openai:gpt-4o-mini",
+            "--case-limit", "1",
+            "--pricing-file", str(pricing),
+        ])
+
+
+def test_validate_case_study_cli_writes_summary(tmp_path, capsys):
+    case_path = tmp_path / "case-study.json"
+    output = tmp_path / "summary.json"
+    case_path.write_text(json.dumps({
+        "case_study_id": "TELCO-CS-001",
+        "redaction": {
+            "anonymous": True,
+            "raw_data_committed": False,
+            "method": "stable aliases and bucketed values",
+        },
+        "timeline": [
+            {"time": "T+00m", "event": "Alarm opened", "evidence_refs": ["EV-1"]}
+        ],
+        "topology": {
+            "nodes": [{"id": "ANON-NODE-1", "domain": "core"}],
+            "edges": [],
+        },
+        "telemetry": [
+            {
+                "id": "EV-1",
+                "type": "alarm",
+                "node": "ANON-NODE-1",
+                "time": "T+00m",
+                "value_summary": "severity bucket P1",
+                "redacted": True,
+            }
+        ],
+        "verdict": {
+            "root_top1": "ANON-NODE-1",
+            "root_top3": ["ANON-NODE-1"],
+            "fault_class": "control_plane_degradation",
+            "accepted": True,
+            "evidence_refs": ["EV-1"],
+        },
+        "operator_outcome": {
+            "resolution_confirmed": None,
+            "sop_or_hitl_outcome": "pending private confirmation",
+        },
+    }), encoding="utf-8")
+
+    cli.main([
+        "validate-case-study",
+        "--case-study", str(case_path),
+        "--output", str(output),
+    ])
+
+    printed = capsys.readouterr().out
+    assert "Case-study artifact: OK" in printed
+    summary = json.loads(output.read_text())
+    assert summary["public_redaction_passed"] is True
 
 
 def test_calibrated_arbiter_reports_policy(tmp_path, capsys):
@@ -186,6 +451,8 @@ def test_calibrated_arbiter_reports_policy(tmp_path, capsys):
         "metric_only_automation_abstention"
     ] is True
     assert result["arbiter_defense_card"]["paired_root_deltas"]
+    assert result["arbiter_defense_card"]["paired_fault_deltas"]
+    assert result["arbiter_defense_card"]["paired_root_and_fault_deltas"]
     assert result["policy_sensitivity_audit"][
         "uses_heldout_test_labels_for_selection"
     ] is False
@@ -211,6 +478,21 @@ def test_calibrated_arbiter_reports_policy(tmp_path, capsys):
         "min_support"
     ] == result["protocol"]["min_support"]
     assert result["operating_point_sensitivity_audit"]["grid"]
+    assert result["fault_class_sensitivity_audit"][
+        "uses_heldout_test_labels_for_selection"
+    ] is False
+    assert result["fault_class_policy_selection"][
+        "uses_heldout_test_labels"
+    ] is False
+    assert result["fault_class_policy_selection"][
+        "selection_method"
+    ] == "calibration_support_ranking"
+    assert result["fault_class_sensitivity_audit"]["default"][
+        "min_support"
+    ] == result["protocol"]["min_support"]
+    assert result["fault_class_sensitivity_audit"]["grid"]
+    assert "fault_class_sensitivity" in result["arbiter_defense_card"]
+    assert "fault_class_policy_selection" in result["arbiter_defense_card"]
     assert set(result["policy_sensitivity_audit"]["policies"]) == {
         "source",
         "source_root",
@@ -218,6 +500,11 @@ def test_calibrated_arbiter_reports_policy(tmp_path, capsys):
         "source_root_confidence",
     }
     assert "calibrated_metric_arbiter" in result["metrics"]
+    assert "root_and_fault_accuracy" in result["metrics"]["calibrated_metric_arbiter"]
+    comparison = next(iter(
+        result["paired_comparisons_vs_calibrated_metric_arbiter"].values()
+    ))
+    assert "root_and_fault_accuracy" in comparison
 
     cli.main([
         "evaluate-calibrated-arbiter",
@@ -242,6 +529,44 @@ def test_calibrated_arbiter_reports_policy(tmp_path, capsys):
     assert auto_result["arbiter_defense_card"]["policy_selection"][
         "selection_method"
     ] == "calibration_cv"
+
+
+def test_export_planner_distill_writes_sft_rft_records(tmp_path, capsys):
+    output_path = tmp_path / "planner-distill.jsonl"
+
+    cli.main([
+        "export-planner-distill",
+        "--output", str(output_path),
+        "--trials", "6",
+        "--seed", "31",
+    ])
+
+    output = capsys.readouterr().out
+    assert "Planner SFT/RFT JSONL written" in output
+    assert "blocked_hitl=1" in output
+    records = [
+        json.loads(line) for line in output_path.read_text().splitlines()
+        if line.strip()
+    ]
+    assert len(records) == 7
+    first = records[0]
+    assert first["schema_version"] == "telco-marco-planner-distill-v1"
+    assert first["task"] == "slm_solution_planner"
+    assert set(first["training_modes"]) == {"sft", "rft"}
+    assert "ground_truth" not in first["prompt"]
+    assert first["privacy"]["contains_ground_truth_labels"] is False
+    assert first["completion"]["steps"]
+    assert all(step["rollback"] for step in first["completion"]["steps"])
+    assert first["completion"]["execution_trace"]["status"] == "executed"
+    assert first["completion"]["execution_trace"]["tools"]
+    assert 0.0 <= first["reward"]["total"] <= 1.0
+    assert first["source_artifacts"]["procedure_flow_id"]
+    assert first["source_artifacts"]["execution_trace_id"]
+    blocked = [record for record in records if "hitl_blocked" in record.get("tags", [])]
+    assert len(blocked) == 1
+    assert blocked[0]["reward"]["procedure_executable"] is False
+    assert blocked[0]["reward"]["execution_safe"] is True
+    assert blocked[0]["completion"]["hitl_required"] is True
 
 
 def test_external_incident_html_omits_ground_truth():

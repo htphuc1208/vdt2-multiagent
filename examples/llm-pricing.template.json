@@ -1,0 +1,10 @@
+{
+  "openai:gpt-4o-mini": {
+    "input_per_1m": 0.0,
+    "output_per_1m": 0.0
+  },
+  "deepseek:deepseek-v4-pro": {
+    "input_per_1m": 0.0,
+    "output_per_1m": 0.0
+  }
+}

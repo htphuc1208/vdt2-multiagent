@@ -1,0 +1,4 @@
+{"accepted": true, "case_id": "RCAEval-RE1-OB-adservice_cpu-3", "confidence": 0.0, "fault_class": "load", "latency_ms": 1932.3000209951715, "method": "rcaeval_pc_pagerank", "root": "frontend", "roots": ["frontend"]}
+{"accepted": true, "case_id": "RCAEval-RE1-OB-adservice_cpu-4", "confidence": 0.0, "fault_class": "latency", "latency_ms": 5888.004347998503, "method": "rcaeval_pc_pagerank", "root": "shippingservice", "roots": ["shippingservice"]}
+{"accepted": true, "case_id": "RCAEval-RE1-OB-adservice_cpu-5", "confidence": 0.0, "fault_class": "mem", "latency_ms": 4524.198623999837, "method": "rcaeval_pc_pagerank", "root": "adservice", "roots": ["adservice"]}
+{"accepted": true, "case_id": "RCAEval-RE1-OB-adservice_delay-3", "confidence": 0.0, "fault_class": "mem", "latency_ms": 2157.967008999549, "method": "rcaeval_pc_pagerank", "root": "recommendationservice", "roots": ["recommendationservice"]}

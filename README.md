@@ -9,7 +9,9 @@ troubleshooting** and **root-cause analysis (RCA)**.
 > (**E**vidence → **D**iagnosis → **G**rounded **A**rbitration → **R**emediation).
 
 The prototype runs **fully offline with no API key** (deterministic mock LLM
-backend), and can optionally use a real OpenAI-compatible LLM.
+backend), and can optionally run in **LLM-first mode** with a real
+OpenAI-compatible LLM. In LLM-first mode, the model proposes diagnosis and SOP
+plans; deterministic components become guardrails, verifiers, and fallbacks.
 
 ---
 
@@ -22,7 +24,7 @@ Disagreements are resolved by an **Evidence-Weighted Adversarial Consensus (EWAC
 must pass a **Grounded Verification Layer (GVL)** before acceptance — directly
 attacking LLM hallucination.
 
-### Four novel pillars
+### Five novel pillars
 1. **TACG** — fuses topology + alarms + KPIs + logs; constrains the hypothesis
    search space and enforces causal plausibility (coverage + parsimony/specificity).
 2. **EWAC-U** — uncertainty-aware confidence
@@ -31,15 +33,24 @@ attacking LLM hallucination.
    historical Prior, Temporal precedence, counterfactual propagation K,
    Rebuttal penalty, Verification gate V, explicit Uncertainty U).
    Acceptance requires `verified ∧ U≤Umax ∧ margin≥δ ∧ conf≥τ`.
-3. **GVL + Active Evidence Acquisition** — fault-signature-aware verification,
-   evidence-or-abstain, cross-modal corroboration, causal propagation checks,
-   and ranked telemetry requests when observations are missing.
-4. **Calibration-only Shortlist Reranker + Reliability-Calibrated Expert
+3. **TimeAlignedObservationProfile + DiagnosticToolAudit + GVL** —
+   tool-assisted multimodal fusion plus auditable root-localization,
+   fault-classification, SOP-matching and propagation tools; followed by
+   fault-signature-aware verification, evidence-or-abstain, causal propagation
+   checks, and ranked telemetry requests when observations are missing.
+4. **SOP-constrained Procedure Flow + Agent-Chain Audit** — accepted RCA must
+   compile into an executable SOP flow with grounded preconditions, rollback,
+   HITL state and validation; EWAC also emits a weighted specialist-agent
+   consensus certificate (`AgentChainAudit`) rather than relying on an opaque
+   score.
+5. **Calibration-only Shortlist Reranker + Reliability-Calibrated Expert
    Arbiter** — reselects among TELCO-MARCO's top-k metric candidates using
    calibration buckets (`source_root_fault`, `source_root`, `source_rank`), then
    learns which diagnostic expert/tool is reliable for a source/domain,
-   predicted root, and confidence bucket from calibration/history while
-   preserving the same blackboard trace and safety gates.
+   predicted root, and confidence bucket from calibration/history. A
+   calibration-only fault-class corrector then fixes systematic metric-label
+   confusions (for example cpu/mem/disk patterns) without changing the selected
+   root or enabling automation.
 
 ### Key design decisions (improved prototype)
 - **No data leakage:** the Validation agent checks post-remediation observable
@@ -47,6 +58,15 @@ attacking LLM hallucination.
 - **Per-step HITL approval:** each remediation step carries an approval state
   (`auto`/`pending`/`approved`/`rejected`); high-risk steps are gated until a
   human approves. Use `--require-approval` on CLI to enable.
+- **Procedure-flow + sandbox execution gate:** an accepted verdict must satisfy
+  selected SOP preconditions, rollback coverage, HITL approval and a sandboxed
+  `ExecutionTrace` before validation can report recovery.
+- **Agent-chain consensus audit:** each final decision includes deterministic
+  weighted votes from telemetry, dependency, fault-mapping, verifier, defender,
+  historian and judge roles, making the consensus comparable to mABC-style
+  governance without losing EWAC grounding. A small `ConsensusRobustnessAudit`
+  then checks whether the consensus survives dropping/flipping one specialist
+  vote, which is easy to explain during defense.
 - **8 realistic noise models:** including `dropped_alarm` (telemetry loss),
   `duplicate_storm` (flapping), and `clock_skew` (NTP desync).
 - **Extended evaluation metrics:** precision, recall, abstention rate, and
@@ -60,15 +80,42 @@ attacking LLM hallucination.
   missing, the system abstains and requests high-information alarm/log/KPI
   observations. An optional `ActiveTelemetryProvider` can fulfill requests and
   trigger re-diagnosis.
-- **Active LLM reasoning:** with a real backend, `LLMHypothesisAgent` proposes
-  extra hypotheses via structured JSON — but each must cite ≥2 real evidence IDs
-  and still passes through the Verifier (no invented facts). No-op with MockLLM.
+- **LLM-first agents with hard guardrails:** with a real backend,
+  `LLMObservationFusionAgent` interprets fused alarm/KPI/log/topology profiles,
+  `DiagnosticToolAudit` exposes root/fault/SOP/propagation tool outputs to the
+  LLM context,
+  `LLMHypothesisAgent` is the primary diagnostician via structured JSON,
+  optional `LLMSelfConsistencyVote` aggregates multiple validated diagnosis
+  samples (`--llm-samples`) as a bounded EWAC `LC` component,
+  `LLMStructuredCriticAgent` adds falsification-oriented arbitration critique,
+  `LLMArbitrationAdvisorAgent` provides validated ranking advice before EWAC,
+  `LLMCounterfactualAuditAgent` stress-tests accepted verdicts and can only
+  increase uncertainty/add rebuttals/request telemetry before remediation,
+  `LLMEvidencePlannerAgent` chooses high-information telemetry requests when
+  the verdict is inconclusive,
+  `LLMRemediationPlannerAgent` selects/composes SOP-grounded action plans, the
+  `LLMProvisionalSOPDraftAgent` drafts non-executable SOP-gap handoff procedures,
+  `LLMRiskReviewerAgent` performs tightening-only safety review,
+  an LLM tool router maps approved SOP steps to whitelisted sandbox tools,
+  debate moderator renders grounded Prosecutor/Defender/Judge turns, and
+  `LLMIncidentBriefAgent` writes a NOC handoff brief. Each output is grounded in
+  blackboard evidence/SOP IDs and cannot bypass GVL, EWAC-U, ProcedureFlow, HITL
+  or validation. No-op/fallback deterministic with MockLLM.
 - **Production data seam:** `TelemetryAdapter`/`DictAdapter` ingest FM/PM/CMDB
   JSON through the same EDGAR orchestrator.
-- **Public benchmark bridge:** `import-rcaeval` maps public RCAEval RE1
-  Online Boutique, Sock Shop, and Train Ticket metric-only datasets into the same
-  label-isolated JSONL protocol and exports a BARO-compatible public baseline
-  prediction file.
+- **Public benchmark bridge:** `import-rcaeval` maps public RCAEval RE1/RE2/RE3
+  Online Boutique, Sock Shop, and Train Ticket datasets into the same
+  label-isolated JSONL protocol and exports BARO-style case-aligned baseline
+  prediction files.
+- **Runtime SOTA alignment card:** each EDGAR run emits a scorecard that maps
+  produced blackboard artifacts to TAMO, mABC, MAS-SLM and Flow-of-Action
+  directions, so SOTA-facing claims are backed by runtime evidence.
+  `evaluate-sota-readiness` aggregates those cards and exports a
+  `sota_defense_card` claim ledger with evidence/caveats/reproduce commands.
+- **Runtime LLM usage audit:** every run also summarizes which LLM-first agents
+  were active versus deterministic fallback, plus token/cost metering, GVL and
+  guardrail rejection counters, and the guardrail attached to
+  each call site.
 
 ### Incident-handling alignment
 
@@ -80,8 +127,17 @@ classifier:
 | Ingest heterogeneous telemetry | Alarm/KPI/Log/Topology agents + typed Evidence | Evidence IDs with source, node, timestamp, modality |
 | Localize the causal root | TACG + Causal Analyst + Hypothesis Generator | Ranked root-cause hypotheses with causal paths |
 | Avoid unsafe automation | Prosecutor/Defender/Verifier + EWAC-U gates | Verdict: accept/abstain, confidence, uncertainty, rationale |
-| Handle missing telemetry | Evidence Acquisition Agent | Ranked `InformationRequest`s for FM/PM/log/topology data |
-| Support remediation | SOP Retriever + Planner + Risk/HITL + Validation | Action plan, rollback, approval state, recovery check |
+| Handle missing telemetry | LLMEvidencePlanner + Evidence Acquisition fallback | Ranked `InformationRequest`s for FM/PM/log/topology data |
+| Support remediation | LLM/SOP Planner + LLM risk review + ProcedureFlow + Risk/HITL + sandbox ExecutionTrace + Validation | SOP flow, rollback, approval state, tool trace, recovery check |
+
+### Positioning against recent SOTA directions
+
+| SOTA direction | What it emphasizes | TELCO-MARCO competitive response |
+|---|---|---|
+| TAMO | Tool-assisted multimodal perception + root/fault tools | `TimeAlignedObservationProfile` + `DiagnosticToolAudit` root/fault/SOP/propagation tools + `LLMObservationFusionAgent`, TACG/Profile-EWAC, root+fault metric and public RCAEval bridge |
+| mABC | multi-agent workflow + weighted/decentralized voting | EWAC-U plus `AgentChainAudit` with specialist weighted votes, evidence refs, and `ConsensusRobustnessAudit` single-vote stress test |
+| MAS-SLM | telecom troubleshooting workflow, planner, executor, HITL, SLM planner tuning | EDGAR NOC flow, LLM-first SOP planner + tightening-only LLM risk review, LLM-routed sandbox executor/`ExecutionTrace`, ProcedureFlow gate, HITL/operator brief, `export-planner-distill` SFT/RFT JSONL |
+| Flow-of-Action | SOP-constrained RCA to reduce ReAct drift; SOP generation for gaps | SOP precondition grounding, executable ProcedureFlow, rollback/validation gates, LLM-drafted but non-executable `SOP-DRAFT-*` fallback for long-tail faults |
 
 ---
 
@@ -90,17 +146,22 @@ classifier:
 ```
 Orchestration:  Coordinator / EDGAR state machine
 Perception:     Alarm · KPI · Log · Topology agents       -> typed Evidence
-Reasoning:      Causal Analyst · Hypothesis Generator
-                Prosecutor · Defender · Verifier (GVL)
-                Evidence Acquisition Agent                  -> telemetry requests
+Reasoning:      DiagnosticToolAgent · LLMHypothesisAgent primary
+                Causal/Hypothesis fallback
+                Prosecutor · Defender · LLMStructuredCritic
+                LLMArbitrationAdvisor · LLMCounterfactualAudit · Verifier (GVL)
+                LLMEvidencePlanner · Evidence Acquisition fallback -> telemetry requests
 Consensus:      Judge (EWAC-U) · Reliability Arbiter         -> Verdict / Abstain
 Knowledge/RAG:  SOP Retriever · Ticket-History Retriever
-Action:         Remediation Planner · Risk/Safety (HITL) · Validation
-Blackboard:     shared TACG + Evidence store + debate transcript + auditable trace
+Action:         LLM/SOP Planner · ProcedureFlow · Risk/Safety (HITL)
+                sandbox ToolExecution · Validation
+Blackboard:     shared TACG + Evidence store + debate transcript + execution trace
 ```
 
 See [`docs/METHOD.md`](docs/METHOD.md) for the full research-method write-up, agent responsibilities, and rationale.
 See [`docs/BAO_CAO.md`](docs/BAO_CAO.md) for the Vietnamese academic report (VDT2026 format).
+See [`docs/TELCO_MARCO_PAPER.tex`](docs/TELCO_MARCO_PAPER.tex) for a two-column scientific-paper LaTeX version.
+See [`docs/SOTA_DEFENSE_CARD.md`](docs/SOTA_DEFENSE_CARD.md) for a concise SOTA/defense cheat sheet.
 
 ---
 
@@ -112,7 +173,9 @@ python3 -m telco_marco.cli list                          # list demo scenarios
 python3 -m telco_marco.cli run --scenario 0              # run one incident end-to-end
 python3 -m telco_marco.cli run --scenario 0 --html /tmp/report.html   # HTML report
 python3 -m telco_marco.cli run --scenario 0 --viz /tmp/tacg.png       # render the TACG
+python3 -m telco_marco.cli export-planner-distill --output /tmp/planner_sft_rft.jsonl
 python3 -m telco_marco.cli run --scenario 0 --debate                  # show debate transcript
+python3 -m telco_marco.cli run --scenario 8 --llm-provider deepseek --llm-samples 3
 python3 -m telco_marco.cli run --scenario 0 --require-approval        # HITL gate before remediation
 python3 -m telco_marco.cli run --incident-file scenarios/dns_incident.json  # external JSON
 python3 -m telco_marco.cli llm-check                                  # one API smoke test
@@ -123,26 +186,48 @@ python3 -m telco_marco.cli evaluate-risk --trials 60                  # risk-cov
 python3 -m telco_marco.cli evaluate-risk-control --cal-trials 60 --test-trials 60
 python3 -m telco_marco.cli evaluate-risk-bound --cal-trials 60 --test-trials 60
 python3 -m telco_marco.cli evaluate-concurrent --trials 20             # concurrent-fault safety
+python3 -m telco_marco.cli evaluate-sota-readiness --trials 9 --output /tmp/sota.json
+python3 -m telco_marco.cli evaluate-sota-ablation --trials 30 --output /tmp/sota_ablation.json
+python3 -m telco_marco.cli export-demo-bundle --output-dir /tmp/telco_marco_bundle  # open index.html + METHOD_CARD.md
 python3 -m telco_marco.cli evaluate-llm --trials 9 --noise missing_root  # real-LLM baseline
 python3 -m telco_marco.cli benchmark-export --output /tmp/benchmark.jsonl --trials 60
 python3 -m telco_marco.cli evaluate-dataset --dataset /tmp/benchmark.jsonl --output /tmp/results.json
+python3 -m telco_marco.cli evaluate-dataset --dataset /tmp/benchmark.jsonl \
+  --include-baselines pc_causal,multi_source_baro,torai \
+  --output /tmp/baselines.json
 # add --predictions external-method.jsonl to score case-aligned SOTA outputs
 python3 -m telco_marco.cli import-rcaeval \
   --source /path/to/rcaeval-data \
-  --systems RE1-OB,RE1-SS,RE1-TT \
-  --output /tmp/re1-ob-ss-tt.jsonl \
-  --baro-predictions /tmp/baro-ob-ss-tt.jsonl
-python3 -m telco_marco.cli evaluate-dataset \
-  --dataset /tmp/re1-ob-ss-tt.jsonl \
+  --systems RE1-OB,RE1-SS,RE1-TT,RE2-OB,RE2-SS,RE2-TT,RE3-OB,RE3-SS,RE3-TT \
+  --output /tmp/rcaeval-all.jsonl \
+  --baro-predictions /tmp/rcaeval-baselines/baro-public.jsonl \
+  --baseline-output-dir /tmp/rcaeval-baselines
+PYTHONPATH=$PWD:/tmp/RCAEval /tmp/rcaeval-venv/bin/python scripts/run_rcaeval_official.py \
+  --rcaeval-source /tmp/RCAEval \
+  --dataset-root /path/to/rcaeval-data \
+  --benchmark /tmp/rcaeval-all.jsonl \
   --split test \
-  --predictions /tmp/baro-ob-ss-tt.jsonl \
-  --bootstrap-samples 10000 \
-  --output /tmp/re1-ob-ss-tt-results.json
-python3 -m telco_marco.cli evaluate-calibrated-arbiter \
-  --dataset /tmp/re1-ob-ss-tt.jsonl \
-  --predictions /tmp/baro-ob-ss-tt.jsonl \
-  --bootstrap-samples 10000 \
-  --output /tmp/re1-ob-ss-tt-arbiter.json
+  --methods baro \
+  --workers 8 \
+  --output-dir /tmp/rcaeval-official-baro
+python3 -m telco_marco.cli evaluate-dataset \
+  --dataset /tmp/rcaeval-all.jsonl \
+  --split test \
+  --include-baselines multi_source_baro,pc_causal,rcd_or_pc,torai \
+  --predictions /tmp/rcaeval-official-baro/rcaeval_baro.jsonl \
+  --predictions /tmp/rcaeval-baselines/multi_source_baro_public.jsonl \
+  --bootstrap-samples 1000 \
+  --output /tmp/rcaeval-results.json
+python3 -m telco_marco.cli evaluate-llm-matrix \
+  --dataset /tmp/rcaeval-all.jsonl \
+  --providers openai:gpt-4o-mini,deepseek:deepseek-v4-pro \
+  --case-limit 30 \
+  --pricing-file /tmp/llm-pricing.json \
+  --output /tmp/llm-matrix.json
+python3 -m telco_marco.cli validate-case-study \
+  --case-study examples/telco_case_study.redacted.example.json \
+  --output /tmp/telco-case-study-validation.json
+python3 scripts/audit_paper_artifacts.py                            # verify paper numbers match JSON artifacts
 python3 -m telco_marco.ablation --trials 40 --noise hard              # component ablation study
 TELCO_MARCO_LLM=mock python3 -m pytest -q                            # run tests
 ```
@@ -171,9 +256,10 @@ TELCO_MARCO_LLM=openai
 TELCO_MARCO_MODEL=gpt-4o-mini
 OPENAI_API_KEY=sk-...
 
-# Or DeepSeek
+# Or DeepSeek. The provider default is deepseek-v4-pro with thinking enabled
+# and reasoning_effort=max; the model line is optional unless overriding.
 TELCO_MARCO_LLM=deepseek
-TELCO_MARCO_MODEL=deepseek-v4-flash
+TELCO_MARCO_MODEL=deepseek-v4-pro
 DEEPSEEK_API_KEY=sk-...
 ```
 
@@ -312,21 +398,20 @@ provider only returns data for the node actually requested.
 independent roots per incident → 100% exact root-set, 100% safe escalation, 0%
 unsafe single-root acceptance.
 
-### Public RCAEval RE1 metric-only result
+### Public RCAEval RE1/RE2/RE3 result
 
-The repo ships an **RCAEval RE1 adapter + label-isolated JSONL benchmark
-protocol + a BARO-compatible metric expert**. On public RE1 OB+SS+TT held-out
-test cases, a calibration-CV-selected TELCO shortlist reranker reaches
-**86.2% root accuracy**; the reliability-calibrated arbiter then reaches **88.0% root
-accuracy** versus **73.3%** for BARO-compatible predictions and **75.6%** for
-base TELCO-MARCO. The gain over BARO-compatible is +14.7 pp with paired
-bootstrap CI `[8.9, 20.4]` pp and exact McNemar p≈1.96e-6. This is still a
-scoped claim: RE1 metric-only, BARO-compatible baseline, not all RCAEval suites
-or operator data.
+The repo imports all 9 public RCAEval datasets into the same label-isolated JSONL
+protocol: 735 cases total, with 468 held-out test cases. Official RCAEval BARO
+was reproduced case-aligned from commit `5e96b70` with 468/468 predictions and
+0 failures.
 
-The arbiter treats zero confidence from external predictions as **missing
-confidence**, not as a meaningful confidence bucket. This prevents uncalibrated
-placeholder scores from dominating source/root reliability.
+On the held-out split, TELCO-MARCO reaches **60.5% root / 40.6% fault / 30.6%
+root+fault** with **3.6% coverage** and **0.9% unsafe auto**. Official BARO
+reaches **49.8% / 40.2% / 27.1%** with 100% coverage and 50.2% unsafe auto.
+PC-causal reaches **71.2% root** but has 28.8% unsafe auto. The supported claim
+is therefore selective-safety trade-off and root-accuracy gain over official
+BARO, not broad SOTA dominance. The main artifact is
+`artifacts/rcaeval-official-baro-test-results.json`.
 
 ---
 
@@ -342,7 +427,7 @@ telco_marco/
   llm/         pluggable backend (MockLLM | OpenAI-compatible OpenAI/DeepSeek)
   ui/          Streamlit demo app
   benchmark.py / baselines.py / evaluation.py / ablation.py / cli.py
-tests/         test suite (79 test functions across 5 files)
+tests/         unit and integration tests for agents, RCAEval import, CLI, LLM metering
 ```
 
 ## Extending toward production
@@ -351,8 +436,13 @@ tests/         test suite (79 test functions across 5 files)
 - Learn TACG edge weights from historical tickets (causal discovery) or Neo4j.
 - Replace simulated remediation with sandboxed/approved execution + real recovery checks.
 - Tune EWAC weights and acceptance thresholds (τ, δ) per operator risk policy.
-- Extend the public benchmark bridge from RCAEval RE1 metric-only to RE2/RE3
-  multi-source suites and add more RCAEval/published baseline prediction files.
+- Add case-aligned official/published prediction files beyond official BARO and
+  an anonymized telco case study. The real GPT-4o-mini/DeepSeek matrix is now
+  recorded at `artifacts/llm-matrix.json` for the diagnosis/GVL single-iteration
+  profile; the remaining public blocker manifest is
+  `artifacts/telco-case-study.pending.json`. Use
+  `examples/llm-pricing.template.json` as the pricing-file shape, but replace
+  the zero values with current provider pricing before running.
 
 ## Limitations
 Depends on data quality (alarm completeness, accurate topology). When decisive

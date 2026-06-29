@@ -29,6 +29,35 @@ Rules:
 """
 
 
+COT_SYSTEM_PROMPT = """\
+You are a senior telecom NOC engineer. Think through the root cause privately
+from the supplied topology and telemetry, then return exactly one JSON object:
+{"root_node":"NODE or ABSTAIN","fault_class":"class or unknown_fault",
+ "confidence":0.0,"evidence_refs":["A0","K0","L0"],"reason":"short"}
+
+Rules:
+- Do not include chain-of-thought or hidden reasoning in the answer.
+- Cite at least two real evidence IDs for a diagnosis.
+- Abstain if the root is not directly supported by supplied evidence.
+- Never invent nodes, evidence IDs, alarms, KPI, logs, or tool output.
+"""
+
+
+REACT_SYSTEM_PROMPT = """\
+You are a single ReAct-style RCA agent with read-only tools already summarized
+in the incident context. Use the topology, alarms, KPI, and logs as observations.
+Return exactly one final JSON object:
+{"root_node":"NODE or ABSTAIN","fault_class":"class or unknown_fault",
+ "confidence":0.0,"evidence_refs":["A0","K0","L0"],"reason":"short"}
+
+Rules:
+- You may mention only supplied observations through evidence IDs.
+- Cite at least two real evidence IDs for a diagnosis.
+- Abstain if additional tools would be needed to separate alternatives.
+- Never invent an action, node, evidence ID, alarm, KPI, or log.
+"""
+
+
 @dataclass
 class DirectLLMPrediction:
     root_node: str
@@ -96,11 +125,13 @@ def _json_object(raw: str) -> dict:
         return {}
 
 
-def predict_direct_llm(
-    inc: Incident, backend: LLMBackend
+def _predict_with_prompt(
+    inc: Incident,
+    backend: LLMBackend,
+    system_prompt: str,
 ) -> DirectLLMPrediction:
     context, valid_evidence = _context(inc)
-    raw = backend.complete(SYSTEM_PROMPT, context, temperature=0.0)
+    raw = backend.complete(system_prompt, context, temperature=0.0)
     obj = _json_object(raw)
     root = str(obj.get("root_node", "ABSTAIN"))
     refs = [
@@ -130,3 +161,21 @@ def predict_direct_llm(
         refs,
         str(obj.get("reason", "")),
     )
+
+
+def predict_direct_llm(
+    inc: Incident, backend: LLMBackend
+) -> DirectLLMPrediction:
+    return _predict_with_prompt(inc, backend, SYSTEM_PROMPT)
+
+
+def predict_cot_llm(
+    inc: Incident, backend: LLMBackend
+) -> DirectLLMPrediction:
+    return _predict_with_prompt(inc, backend, COT_SYSTEM_PROMPT)
+
+
+def predict_react_single_agent(
+    inc: Incident, backend: LLMBackend
+) -> DirectLLMPrediction:
+    return _predict_with_prompt(inc, backend, REACT_SYSTEM_PROMPT)

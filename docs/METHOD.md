@@ -13,13 +13,19 @@ the **EDGAR** loop: **E**vidence → **D**iagnosis → **G**rounded **A**rbitrat
 
 Single-agent LLM troubleshooters conflate perception, hypothesis generation, criticism, and
 action in one context, which encourages hallucinated root causes and uncalibrated confidence.
-TELCO-MARCO decomposes troubleshooting into **specialized agents** that collaborate over a
-shared **Topology-Aware Causal Graph (TACG)** and resolve disagreement through an
-**Evidence-Weighted Adversarial Consensus (EWAC)** rather than naïve majority voting. Every
-candidate root cause is treated as a **falsifiable, evidence-grounded hypothesis** that must
-survive a **Grounded Verification Layer (GVL)** before any remediation is proposed.
+TELCO-MARCO uses an **LLM-first but guardrail-bounded** design: a strong LLM is
+allowed to do the creative diagnostic/planning work, while specialized agents
+verify, audit, gate and execute the result over a shared **Topology-Aware Causal
+Graph (TACG)**. Disagreement is resolved through **Evidence-Weighted
+Adversarial Consensus (EWAC)** rather than naïve majority voting. Every candidate
+root cause is treated as a **falsifiable, evidence-grounded hypothesis** that
+must survive a **Grounded Verification Layer (GVL)** before any remediation is
+proposed.
+The method is framed as an **incident-handling copilot**, not a root-label
+classifier: a diagnosis must either become a safe action/validation/handoff
+artifact or an explicit abstention with concrete telemetry requests.
 
-Four novel pillars:
+Five novel pillars:
 
 1. **TACG (Topology-Aware Causal Graph).** Nodes are network elements (NEs) and observed
    symptoms; edges encode topology (containment/serves) plus temporal precedence. Candidate
@@ -35,7 +41,11 @@ Four novel pillars:
    V = fault-signature verification gate, and U = explicit uncertainty caused by
    missing or ambiguous observations. A hypothesis is **accepted iff**
    `verified ∧ U≤Umax ∧ margin≥δ ∧ conf≥τ`.
-3. **GVL + Active Evidence Acquisition.** Verification requires the expected root
+3. **TimeAlignedObservationProfile + DiagnosticToolAudit + GVL.** A
+   deterministic perception/tool layer fuses alarm/KPI/log evidence into
+   time-aligned node profiles and exposes root-localization, fault-class,
+   SOP-match and propagation/counterfactual tool outputs. Verification then
+   requires the expected root
    signature, independent alarm/KPI/log corroboration, causal propagation, and
    root-before-effect ordering. If evidence is insufficient, the system abstains,
    ranks missing observations by expected information gain, queries an optional
@@ -43,7 +53,22 @@ Four novel pillars:
    For public metric-only traces, a Profile-GVL path turns robust pre/post
    metric distribution shifts into ranked evidence while still abstaining from
    remediation until an independent alarm/log modality is observed.
-4. **Calibration-only Shortlist Reranker + Reliability-Calibrated Expert
+4. **LLM-first observation/SOP planning + ProcedureFlow + ExecutionTrace + AgentChainAudit.**
+   A real LLM now interprets the fused observation profile before diagnosis, so
+   multimodal perception is not only score-based; node/evidence validation keeps
+   the interpretation bounded.
+   A real LLM can select/compose the SOP-grounded plan, but the action side is
+   constrained by an executable SOP flow: preconditions must cite blackboard
+   evidence, every remediation step must carry rollback and approval state, and
+   validation is blocked if the procedure is not executable or no sandboxed
+   `ExecutionTrace` exists. An LLM risk reviewer can only tighten gates by
+   increasing risk, requiring HITL or blocking execution. The consensus side
+   emits an mABC-style weighted
+   specialist-agent audit over the top hypothesis, but each vote is derived from
+   EWAC/GVL components and evidence refs. A simple robustness audit then
+   drops/flips one specialist vote at a time and reports whether the support
+   rate still clears the threshold.
+5. **Calibration-only Shortlist Reranker + Reliability-Calibrated Expert
    Arbiter.** For public metric-only traces, the true root is often in
    TELCO-MARCO's top-k shortlist but not always at rank 1. A held-out-safe
    reranker learns calibration reliability for shortlist candidates by
@@ -51,19 +76,32 @@ Four novel pillars:
    source, predicted root, and confidence bucket, uses Wilson lower bounds to
    avoid over-trusting sparse cases, and routes the incident to the most
    reliable diagnostic expert while keeping the same blackboard trace and safety
-   gates.
+   gates. A separate calibration-only fault-class corrector learns systematic
+   metric-label confusions from calibration prediction patterns and can adjust
+   the final fault label without changing the selected root or enabling
+   automation.
 
 ## 3. Overall multi-agent architecture
 
 ```
 Orchestration:  Coordinator / EDGAR state machine
-Perception:     Alarm · KPI · Log · Topology agents       -> typed Evidence
-Reasoning:      Causal Analyst · Hypothesis Generator
-                Prosecutor · Defender · Verifier (GVL)
-                Evidence Acquisition Agent                   -> telemetry requests
-Consensus:      Judge (EWAC-U) · Reliability Arbiter         -> Verdict / Abstain
+Perception:     Alarm · KPI · Log · Topology · ObservationFusion · LLMObservationFusion
+                                                              -> typed Evidence/profile
+Reasoning:      LLMHypothesisAgent primary · LLMSelfConsistencyVote
+                DiagnosticToolAgent · Causal/Hypothesis fallback
+                Prosecutor · Defender · LLMStructuredCritic
+                LLMArbitrationAdvisor · LLMCounterfactualAudit · Verifier (GVL)
+                LLMEvidencePlanner · Evidence Acquisition fallback
+                                                              -> telemetry requests
+Consensus:      Judge (EWAC-U) · AgentChainAudit · Reliability Arbiter
+                                                              -> Verdict / Abstain
 Knowledge/RAG:  SOP Retriever · Ticket-History Retriever
-Action:         Remediation Planner · Risk/Safety (HITL) · Validation
+Action:         LLM/SOP Planner · Risk/Safety + LLMRiskReviewer (HITL)
+                ProcedureFlow
+                sandbox ToolExecution · Validation
+LLM Layer:      Observation interpretation · Primary diagnosis
+                Self-consistency sampling · SOP planning · Risk review
+                Tool routing · Debate renderer · NOC brief
 Blackboard:     shared TACG + Evidence store + debate transcript + auditable trace
 ```
 
@@ -75,34 +113,95 @@ than a pure root-label classifier:
 
 | Operational step | System mechanism | Output consumed by NOC/SRE |
 |---|---|---|
-| Observe | Perception agents normalize FM/PM/log/topology inputs | Typed evidence with IDs and provenance |
-| Diagnose | TACG + causal analyst + hypothesis generator | Ranked root-cause hypotheses and causal paths |
+| Observe | Perception agents normalize FM/PM/log/topology inputs | Typed evidence + time-aligned observation profile |
+| Diagnose | LLMHypothesisAgent + TACG causal fallback | Ranked root-cause hypotheses and causal paths |
 | Decide safely | Debate + GVL + EWAC-U + Reliability Arbiter | Accept/abstain verdict, confidence, uncertainty, rationale |
 | Ask for missing data | Evidence Acquisition Agent | Ranked telemetry requests for unresolved uncertainty |
-| Remediate and verify | SOP planner + Risk/HITL + Validation | Action plan, rollback, approval state, recovery check |
+| Remediate and verify | LLM/SOP planner + ProcedureFlow + Risk/HITL + sandbox ExecutionTrace + Validation | Executable SOP flow, rollback, approval state, tool trace, recovery check |
+| Hand off | LLM operator brief | NOC summary with evidence refs, next steps, and unresolved risks |
 
 ## 4. Main agents and responsibilities
 
 - **Perception agents (Alarm/KPI/Log/Topology):** ingest raw telemetry and emit *typed
   Evidence* objects (source, severity, timestamp, affected NE).
-- **Causal Analyst:** seeds candidate roots from the earliest critical/major alarm and walks
-  the TACG to compute coverage/specificity.
-- **Hypothesis Generator:** enumerates candidate (root NE, fault-class) hypotheses.
-- **Prosecutor / Defender (debate):** argue for/against each hypothesis using only grounded
-  evidence; the Defender raises rebuttals (weak corroboration, low coverage, no temporal
-  precedence).
+- **ObservationFusion agent:** builds a TAMO-style time-aligned multimodal
+  profile per node, exposed in text/HTML reports and used as an additional
+  candidate-root cue.
+- **DiagnosticToolAgent:** exposes TAMO/FoA-style tool outputs before LLM
+  diagnosis: root localization, fault classification, SOP matching and
+  propagation/counterfactual support. These are advisory tool signals, not a
+  verdict.
+- **LLMHypothesisAgent:** when a real backend is configured, acts as the primary
+  diagnostician. It receives only evidence IDs, topology edges and
+  time-aligned/tool-audit profiles, then returns structured JSON hypotheses. A
+  proposal is accepted into the blackboard only if the root exists and it cites
+  real evidence.
+- **Causal Analyst / Hypothesis Generator:** deterministic fallback/coverage
+  agent. It fills gaps when the LLM fails or returns too few valid hypotheses;
+  it no longer needs to be the main reasoning path.
+- **Prosecutor / Defender / LLMStructuredCritic:** argue for/against each
+  hypothesis using only grounded evidence. With a real backend, the structured
+  critic adds falsification-oriented objections and missing-evidence notes via
+  validated JSON; hallucinated hypothesis/evidence IDs are discarded.
+- **LLMArbitrationAdvisor:** ranks the verified/criticized hypotheses before
+  EWAC scoring. The advice is a bounded component (`LA`) in EWAC, not a verdict:
+  GVL, uncertainty, margin and AgentChainAudit gates still decide acceptance.
+- **AgentChainAudit / ConsensusRobustnessAudit:** summarize specialist votes
+  and run a one-vote drop/flip stress test. This is the mABC-facing evidence
+  that consensus is not a single opaque score.
+- **LLMCounterfactualAudit:** stress-tests an accepted/leading verdict before
+  remediation. It is tightening-only: valid checks may add rebuttals, increase
+  uncertainty and create telemetry requests; they cannot approve or lower risk.
 - **Verifier (GVL):** executes falsification checks; sets the verification gate V.
-- **Evidence Acquisition Agent:** converts missing evidence and uncertainty into
-  ranked alarm/log/KPI requests, including upstream checks against symptom-as-cause.
+- **LLMEvidencePlanner / Evidence Acquisition Agent:** when a real backend is
+  configured, the LLM proposes the next high-information telemetry requests
+  from validated nodes/modalities; deterministic acquisition remains the
+  fallback and adds upstream checks against symptom-as-cause.
 - **Judge (EWAC-U):** computes `C(H)`, applies verification and uncertainty gates,
   and emits an accepted Verdict or a safe abstention.
+- **AgentChainAudit:** records weighted votes from telemetry, dependency,
+  fault-mapping, verifier, defender, historian and judge roles, giving the
+  final EWAC decision an auditable multi-agent governance certificate.
 - **Reliability-Calibrated Expert Arbiter:** selects which diagnostic expert/tool
   to trust for the current incident from calibration/history, e.g. Profile-EWAC
   versus a metric RCA expert on public traces, while preserving traceability and
   automation abstention when evidence is metric-only.
 - **Knowledge/RAG (SOP + Ticket retrievers):** supply remediation SOPs and historical priors.
-- **Action agents (Planner / Risk-Safety / Validation):** assemble an SOP-grounded plan with
-  per-step risk + rollback, optionally gate on human approval (HITL), then validate recovery.
+- **LLMRemediationPlannerAgent:** when a real backend is configured, chooses and
+  composes the remediation plan from retrieved SOP candidates. Its JSON output
+  is rejected if it invents a SOP id/action or omits rollback.
+- **LLMProvisionalSOPDraftAgent:** when no validated SOP exists, drafts a
+  Flow-of-Action/SOP-gap handoff procedure. Guardrails keep only evidence
+  preservation, read-only checks, escalation and safety-hold steps; the plan is
+  always non-executable until a human-approved SOP exists.
+- **Action agents (Risk-Safety / LLM-routed ToolExecution / Validation):**
+  assess per-step risk + rollback, gate on human approval (HITL), let a real LLM
+  route approved steps to whitelisted sandbox tools when available, produce a
+  sandboxed `ExecutionTrace`, then validate recovery.
+- **ProcedureFlow agent:** compiles the selected SOP into a Flow-of-Action style
+  executable contract; ungrounded SOP preconditions or pending HITL block validation.
+  If no validated SOP exists, a safe `SOP-DRAFT-*` fallback creates read-only
+  checks and escalation steps but blocks automated recovery claims.
+- **Planner distillation exporter:** converts EDGAR/ProcedureFlow/ExecutionTrace traces into
+  SFT/RFT JSONL records for a private SLM solution planner, with reward
+  components for precondition grounding, rollback coverage, HITL compliance,
+  execution safety and validation safety.
+- **SOTA alignment auditor:** emits a runtime scorecard mapping the current
+  blackboard artifacts to TAMO, mABC, MAS-SLM and Flow-of-Action, making
+  SOTA-facing claims evidence-backed rather than only textual.
+  `evaluate-sota-readiness` aggregates these cards across incidents and exports
+  a JSON artifact with per-direction present/partial/missing rates plus a
+  `sota_defense_card` mapping each claim to evidence, caveat and reproduce
+  command.
+  `evaluate-sota-ablation` adds a proxy ablation over mechanism families
+  (multimodal perception, weighted consensus, workflow, SOP safety) to show
+  where the combined method adds value.
+- **LLM usage auditor:** records which LLM-first agents were active, which fell
+  back to deterministic logic, and which guardrail protected each call site.
+- **LLM communication agents:** render the adversarial debate and write a NOC
+  operator brief after verdict/plan/execution. These agents are bounded: they
+  cite blackboard evidence IDs and cannot bypass GVL, EWAC-U, HITL, ProcedureFlow,
+  ExecutionTrace or Validation.
 
 ## 5. Collaboration & coordination mechanism
 
@@ -114,11 +213,13 @@ state, not point-to-point chatter), which keeps every claim traceable and bounds
 ## 6. End-to-end workflow
 
 1. **E — Evidence:** perception agents normalize alarms/KPIs/logs/topology into typed evidence.
-2. **D — Diagnosis:** Causal Analyst + Hypothesis Generator build the TACG and rank candidates.
+2. **D — Diagnosis:** LLMHypothesisAgent proposes evidence-grounded root/fault hypotheses; TACG/Causal Analyst fills fallback candidates only if needed.
 3. **G — Grounded Arbitration:** debate; class-aware verification; EWAC-U arbitration.
    If inconclusive, request the most informative telemetry and repeat Evidence/Diagnosis.
-4. **R — Remediation:** Planner builds an SOP-grounded plan (risk + rollback), HITL gate
-   optional, Validation confirms alarms cleared / KPIs restored.
+4. **R — Remediation:** LLM/SOP Planner builds an SOP-grounded plan (risk +
+   rollback), HITL gate optional, sandbox ToolExecution produces an
+   `ExecutionTrace`, Validation confirms alarms cleared / KPIs restored, and a
+   grounded operator brief is generated for NOC handoff.
 
 ## 7. Root-cause analysis strategy
 
@@ -148,6 +249,36 @@ the symptoms; temporal precedence prevents mistaking a downstream effect for the
 Alarms (fault-class + temporal precedence), KPIs (severity/coverage evidence), logs (corroboration),
 topology (TACG edges/specificity), SOPs (remediation grounding), historical tickets (prior P).
 
+## 9b. Role of the LLM
+
+The LLM is now used as the **primary reasoning/planning engine when a real
+backend is configured**, but it is not allowed to be the safety authority. In
+offline mode, `MockLLM` keeps every run deterministic. With a real
+OpenAI-compatible backend, including DeepSeek, the system makes 12 controlled
+call sites:
+
+| LLM call site | Purpose | Safety boundary |
+|---|---|---|
+| `LLMObservationFusionAgent` | Interpret fused alarm/KPI/log/topology profiles before diagnosis | validated node/evidence IDs; can only nudge observation roles/scores |
+| `LLMHypothesisAgent` | Primary root/fault hypothesis generation | root must exist; ≥2 real evidence refs; still verified by GVL/EWAC |
+| `LLMSelfConsistencyVote` | Aggregate multiple validated diagnosis samples (`--llm-samples`) | root/fault/evidence IDs validated; EWAC `LC` component only; cannot bypass gates |
+| `LLMRemediationPlannerAgent` | Choose/compose SOP-grounded action plan | SOP id and action text must match retrieved SOPs; rollback required |
+| `LLMProvisionalSOPDraftAgent` | Draft SOP-gap handoff plan when KB has no SOP | read-only/handoff only; always blocks automation |
+| `LLMRiskReviewerAgent` | Review remediation risk after baseline HITL scoring | tightening-only: may increase risk, require HITL, or block; never approves |
+| LLM tool router | Map approved SOP steps to sandbox executor tools | whitelist only; invalid tools/indices are discarded |
+| `LLMStructuredCriticAgent` | Add structured arbitration critique before EWAC scoring | validated hypothesis/evidence IDs; can add rebuttals, cannot accept verdict |
+| `LLMArbitrationAdvisorAgent` | Provide consensus-side ranking advice as EWAC component `LA` | validated hypothesis/evidence IDs; cannot bypass acceptance gates |
+| `LLMCounterfactualAuditAgent` | Stress-test accepted/leading verdicts before remediation | tightening-only; can add rebuttals, uncertainty and telemetry requests, never approves |
+| `LLMEvidencePlannerAgent` | Select next telemetry requests when diagnosis is inconclusive | validated node IDs and evidence kinds; observations only, no remediation |
+| `DebateModerator` | Produce readable Prosecutor/Defender/Judge transcript | natural-language view of blackboard artifacts only |
+| `ToolExecutionAgent` context | Supplies execution status/tool trace for handoff/distill | sandbox only; no external side effects in prototype |
+| `LLMIncidentBriefAgent` | Produce NOC handoff brief after verdict/plan/execution/abstain | cited evidence refs are validated; cannot change verdict or plan |
+
+For DeepSeek, the default backend is set to `deepseek-v4-pro` with thinking
+enabled and `reasoning_effort=max`, while retaining the same evidence-or-abstain
+guardrails. For higher-quality runs, `--llm-samples 3` or `5` enables bounded
+self-consistency over diagnosis proposals.
+
 ## 10. Consensus / confidence / decision validation
 
 EWAC produces a calibrated scalar `C(H)`; the **adversarial** Prosecutor/Defender structure and
@@ -157,8 +288,12 @@ re-checks the network state after simulated remediation.
 ## 11. Prototype demo design
 
 Runnable offline (deterministic MockLLM) or with a real OpenAI-compatible LLM. CLI: `list`,
-`run` (`--debate --html --viz --require-approval`), `evaluate` (`--trials --noise`); optional
-Streamlit UI embedding the TACG SVG + debate transcript; HTML report; PNG TACG render.
+`run` (`--debate --html --viz --require-approval`), `evaluate` (`--trials --noise`),
+`evaluate-sota-readiness` (aggregate TAMO/mABC/MAS-SLM/Flow-of-Action artifact
+coverage), `evaluate-sota-ablation` (proxy mechanism-family ablation),
+`export-demo-bundle` (HTML/text report + SOTA JSON + planner distill manifest),
+`export-planner-distill`; optional Streamlit UI embedding the TACG
+SVG + debate transcript; HTML report; PNG TACG render.
 
 ## 12. Experimental dataset / scenarios
 
@@ -182,7 +317,8 @@ Ground-truth labels enable quantitative evaluation.
 
 ## 13. Evaluation metrics & baselines
 
-Metrics: root-cause (Top-1) accuracy, fault-class accuracy, selective
+Metrics: root-cause (Top-1) accuracy, fault-class accuracy, joint
+root+fault correctness, selective
 precision/recall, abstention rate, unsafe-acceptance rate, risk-coverage
 operating curves, information requests per incident, recovery after delayed
 telemetry, per-incident latency, and an ablation of the EWAC-U weighting terms
@@ -270,40 +406,38 @@ the verification and uncertainty gates raises unsafe accepted errors to **30.0%*
 (it accepts a guessed root on every incident that should have been abstained).
 This isolates the safety value of the gates from the underlying scoring.
 
-### Public RCAEval RE1 metric-only benchmark
+### Public RCAEval RE1/RE2/RE3 benchmark
 
-The repository ships a JSONL benchmark contract and an RCAEval RE1 import path
+The repository ships a JSONL benchmark contract and an RCAEval import path
 (`telco_marco/benchmark.py`, `evaluate-dataset`, `import-rcaeval`,
-`evaluate-calibrated-arbiter`) with label isolation, dataset hashing, Wilson
-intervals, paired bootstrap, and exact McNemar support.
+`scripts/run_rcaeval_official.py`) with label isolation, dataset hashing,
+Wilson intervals, paired bootstrap, and exact McNemar support. The current
+artifact imports all nine RCAEval public datasets: 735 cases total, 267
+calibration cases and 468 held-out test cases.
 
-On public RCAEval RE1 OB+SS, TELCO-MARCO Profile-EWAC reaches 84.0% root
-accuracy versus 78.0% for BARO on 150 held-out test cases (delta +6.0 pp,
-paired bootstrap CI `[0.7, 11.3]`, exact McNemar p=0.049).
+Official RCAEval BARO was reproduced case-aligned from commit `5e96b70` with
+468/468 predictions and 0 failures. Official PC/CIRCA graph heads were
+smoke-tested, but the full run hit FisherZ singular matrices and long-running
+high-dimensional Train Ticket cases; those methods are therefore logged as
+attempted, not used as reproduced SOTA. The main scored artifact is
+`artifacts/rcaeval-official-baro-test-results.json`.
 
-On RE1 OB+SS+TT (225 held-out test cases), a calibration-CV-selected shortlist
-reranker first reselects among TELCO-MARCO's top-5 candidates using combined
-log-odds over calibration buckets (`source_root_fault`, `source_root`,
-`source_rank`). The
-Reliability-Calibrated Expert Arbiter then selects between BARO-compatible
-predictions, base TELCO-MARCO, and TELCO-MARCO reranked using calibration-only
-source/root/confidence reliability. External predictions with `confidence=0.0`
-are treated as missing confidence, not as a calibrated confidence bucket.
-Results:
+| Method | N | Root Acc | Fault Acc | Root+Fault Acc | Coverage | Unsafe auto |
+|---|---:|---:|---:|---:|---:|---:|
+| Official RCAEval BARO | 468 | 49.8% | 40.2% | 27.1% | 100.0% | 50.2% |
+| Multi-source BARO proxy | 468 | 69.7% | 45.1% | 35.3% | 100.0% | 30.3% |
+| PC-causal | 468 | 71.2% | 44.0% | 37.0% | 100.0% | 28.8% |
+| RCD-or-PC proxy | 468 | 71.2% | 44.0% | 37.0% | 100.0% | 28.8% |
+| TORAI proxy | 468 | 69.7% | 45.1% | 35.3% | 100.0% | 30.3% |
+| **TELCO-MARCO** | 468 | 60.5% | 40.6% | 30.6% | 3.6% | 0.9% |
 
-| Method | Root Acc | Fault Acc | Coverage | Unsafe auto-accept |
-|---|---:|---:|---:|---:|
-| BARO-compatible public | 73.3% | 56.0% | 100.0% | 26.7% |
-| TELCO-MARCO Profile-EWAC | 75.6% | 54.2% | 0.0% | 0.0% |
-| TELCO-MARCO reranked | 86.2% | 55.6% | 0.0% | 0.0% |
-| **Reliability-Calibrated Expert Arbiter** | **88.0%** | **55.6%** | **0.0%** | **0.0%** |
-
-Root-accuracy gain over BARO-compatible is +14.7 pp with paired bootstrap CI
-`[8.9, 20.4]` and exact McNemar p≈1.96e-6. Gain over base TELCO-MARCO is +12.4
-pp with CI `[7.6, 17.3]` and p≈4.26e-6. Gain over TELCO-MARCO reranked
-standalone is +1.8 pp with CI `[0.4, 3.6]` and p=0.125. The claim remains
-scoped: RE1 metric-only, BARO-compatible baseline, not all RCAEval suites or
-operator data.
+Compared with official BARO, TELCO-MARCO improves root accuracy by +10.7 pp
+with paired bootstrap CI `[4.5, 16.7]` and exact McNemar p=7.27e-4. Fault
+accuracy is essentially tied (+0.4 pp with CI crossing zero). Compared with
+PC-causal, TELCO-MARCO is lower by 10.7 pp root accuracy. The defensible claim
+is therefore selective safety: TELCO-MARCO accepts only 17/468 cases, has 76.5%
+precision on accepted cases, and keeps unsafe automation to 0.9% of the full
+test split.
 
 ## 14. Scientific contributions, limitations, future work
 
@@ -312,18 +446,28 @@ candidate root hypotheses to causally reachable nodes; (ii) an evidence-weighted
 adversarial consensus (EWAC-U) that produces a calibrated confidence and an
 explicit verification/uncertainty acceptance gate; (iii) a grounded verification
 layer plus active evidence acquisition that lets the system abstain and request
-telemetry instead of guessing; (iv) a calibration-only shortlist reranker plus
-reliability-calibrated expert arbiter that improves public RE1 metric-only
-diagnostic RCA while preserving metric-only automation abstention.
+telemetry instead of guessing; (iv) a time-aligned multimodal observation
+profile artifact that makes tool-assisted perception auditable; (v) a public
+RCAEval RE1/RE2/RE3 adapter and case-aligned benchmark artifact with official
+BARO plus stronger built-in baselines; (vi) AgentChainAudit and
+ProcedureFlow/SOP-DRAFT artifacts that operationalize SOTA
+ideas from mABC and Flow-of-Action without letting ungrounded LLM text control
+execution; (vii) a planner SFT/RFT distillation path for MAS-SLM-style private
+SLM training; (viii) a bounded LLM handoff layer that turns RCA/plan/validation
+artifacts into an operator-facing incident brief without granting the LLM
+decision authority; and (ix) an explicit incident-handling contract that maps
+every accepted/abstained diagnosis to remediation, validation, HITL, or
+telemetry-request artifacts.
 
 **Limitations (stated plainly):**
 - *Benchmark is signature-solvable.* The synthetic generator plants unique root
   signatures, so an `oracle_signature` baseline matches TELCO-MARCO's 100% on
   the clean/hard/missing-root tiers. The 100% figures show simulator
   consistency, not superiority over a strong baseline.
-- *Public scope is still narrow.* RCAEval evidence currently covers RE1
-  metric-only and BARO-compatible predictions; it does not yet cover RE2/RE3
-  multi-source suites, additional published baselines, or operator data.
+- *Published-baseline scope is still narrow.* RCAEval evidence now covers
+  RE1/RE2/RE3 held-out cases and official BARO, but TAMO/FoA/mABC and official
+  PC/CIRCA full graph heads still lack successful case-aligned prediction
+  artifacts in this repo. Operator data is still absent.
 - *Curated knowledge.* The signature model, TACG, and fault-class retrieval
   (lexical overlap, not embeddings) are hand-authored rather than learned.
 - *Simulator validation.* Results demonstrate mechanism behaviour on a
