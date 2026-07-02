@@ -72,70 +72,105 @@ class Incident:
     meta: Dict[str, object] = field(default_factory=dict)
 
 
-# Fault-class -> how it manifests on the root node and downstream
-FAULT_PROFILES = {
+NOC_SCENARIO_TEMPLATES = {
     "transport_link_failure": {
-        "root_alarm": ("LinkDown", "critical"),
-        "root_log": "Interface state changed to DOWN (LOS detected)",
-        "down_alarm": ("RemoteNodeUnreachable", "major"),
-        "down_kpi": ("cell_availability", -0.9),
-        "down_log": "S1/NG setup failed: transport unreachable",
+        "root_alarms": [("TransportPathDegraded", "critical"), ("BearerPathLost", "major")],
+        "root_logs": [
+            "OTN port reports remote defect indication and traffic blackholing",
+            "Backhaul LAG member flapped repeatedly during protection switch",
+        ],
+        "root_kpis": [("packet_loss", 0.9, "loss"), ("interface_errors", 1.8, "errors")],
+        "effect_alarms": [("ServiceReachabilityImpact", "major"), ("PeerUnavailable", "major")],
+        "effect_kpis": [("cell_availability", -0.75, "availability")],
+        "effect_logs": ["Access service reports upstream transport retries and attach timeout"],
     },
     "cell_outage": {
-        "root_alarm": ("CellDown", "critical"),
-        "root_log": "Cell entered OUT_OF_SERVICE state",
-        "down_alarm": ("ServiceDegraded", "major"),
-        "down_kpi": ("accessibility", -0.8),
-        "down_log": "RRC connection establishment failure rate high",
+        "root_alarms": [("RadioSectorUnavailable", "critical"), ("CellOperationalStateLow", "major")],
+        "root_logs": [
+            "Radio scheduler stopped serving sector after baseband watchdog reset",
+            "Cell availability monitor observed repeated no-service intervals",
+        ],
+        "root_kpis": [("accessibility", -0.85, "accessibility")],
+        "effect_alarms": [("SubscriberServiceDegraded", "major"), ("RadioAccessImpact", "major")],
+        "effect_kpis": [("rrc_success_rate", -0.7, "accessibility")],
+        "effect_logs": ["UE attach path reports radio access failures above threshold"],
     },
     "core_nf_overload": {
-        "root_alarm": ("NFOverload", "critical"),
-        "root_log": "AMF CPU load > 95%, request shedding enabled",
-        "down_alarm": ("RegistrationFailure", "major"),
-        "down_kpi": ("registration_success_rate", -0.7),
-        "down_log": "5GMM registration reject (congestion)",
+        "root_alarms": [("ControlPlaneSaturation", "critical"), ("NFResourcePressure", "major")],
+        "root_logs": [
+            "AMF worker pool saturated; admission control engaged for new sessions",
+            "Control-plane queue latency above NOC threshold with request shedding",
+        ],
+        "root_kpis": [("cpu_utilization", 0.95, "cpu"), ("session_queue_depth", 1.6, "queue")],
+        "effect_alarms": [("MobilityProcedureImpact", "major"), ("RegistrationDegraded", "major")],
+        "effect_kpis": [("registration_success_rate", -0.65, "registration")],
+        "effect_logs": ["5G registration flow delayed while core control-plane recovers"],
     },
     "fibre_cut": {
-        "root_alarm": ("LossOfSignal", "critical"),
-        "root_log": "Optical loss of signal detected on fibre pair",
-        "down_alarm": ("RemoteLinkDown", "major"),
-        "down_kpi": ("cell_availability", -0.95),
-        "down_log": "Transport path lost; S1/NG signalling failure",
+        "root_alarms": [("OpticalSpanFault", "critical"), ("TransportLOS", "critical")],
+        "root_logs": [
+            "OTDR estimate points to external fibre span break on protected route",
+            "Optical receiver reports persistent light loss after field work window",
+        ],
+        "root_kpis": [("rx_power", -0.95, "optical"), ("packet_loss", 1.0, "loss")],
+        "effect_alarms": [("DependentNodeIsolated", "major"), ("BackhaulUnavailable", "major")],
+        "effect_kpis": [("cell_availability", -0.9, "availability")],
+        "effect_logs": ["Dependent node lost backhaul path and entered degraded service"],
     },
     "power_outage": {
-        "root_alarm": ("PowerFailure", "critical"),
-        "root_log": "Site power lost; running on battery, imminent shutdown",
-        "down_alarm": ("NodeUnreachable", "critical"),
-        "down_kpi": ("cell_availability", -1.0),
-        "down_log": "Element unresponsive due to power loss",
+        "root_alarms": [("SiteEnergyCritical", "critical"), ("PowerPlantAlarm", "critical")],
+        "root_logs": [
+            "Rectifier telemetry lost and battery reserve crossed emergency threshold",
+            "Site controller reports mains failure followed by load shedding",
+        ],
+        "root_kpis": [("battery_remaining", -0.9, "power")],
+        "effect_alarms": [("ElementUnreachable", "critical"), ("ServiceNodeDown", "major")],
+        "effect_kpis": [("cell_availability", -0.95, "availability")],
+        "effect_logs": ["Managed element stopped responding after energy alarm cascade"],
     },
     "config_error": {
-        "root_alarm": ("ConfigMismatch", "major"),
-        "root_log": "Configuration validation failed after change deployment",
-        "down_alarm": ("ServiceDegraded", "minor"),
-        "down_kpi": ("accessibility", -0.5),
-        "down_log": "Parameter conflict causing intermittent RRC failures",
+        "root_alarms": [("ChangeValidationFailed", "major"), ("ConfigDriftDetected", "major")],
+        "root_logs": [
+            "Post-change audit found neighbor relation mismatch in active config",
+            "Parameter rollout completed but consistency check failed on serving cell",
+        ],
+        "root_kpis": [("accessibility", -0.45, "accessibility")],
+        "effect_alarms": [("IntermittentServiceImpact", "minor"), ("PolicyMismatchImpact", "minor")],
+        "effect_kpis": [("handover_success_rate", -0.4, "mobility")],
+        "effect_logs": ["Mobility procedure intermittently rejected after configuration change"],
     },
     "s1_ng_signalling_failure": {
-        "root_alarm": ("S1NGSetupFailure", "critical"),
-        "root_log": "S1/NG interface setup failure: SCTP association down",
-        "down_alarm": ("CellBarred", "major"),
-        "down_kpi": ("registration_success_rate", -0.6),
-        "down_log": "UE registration rejected: no NG connection to AMF",
+        "root_alarms": [("ControlPlaneAssociationLost", "critical"), ("SignallingPathFault", "major")],
+        "root_logs": [
+            "SCTP association churn observed between access node and core endpoint",
+            "NG setup retries exhausted after control-plane peer reset",
+        ],
+        "root_kpis": [("sctp_retransmits", 1.4, "signalling")],
+        "effect_alarms": [("AccessRegistrationImpact", "major"), ("CellServiceRestricted", "major")],
+        "effect_kpis": [("registration_success_rate", -0.55, "registration")],
+        "effect_logs": ["Registration flow waits on control-plane association recovery"],
     },
     "dns_resolution_failure": {
-        "root_alarm": ("DNSResolutionFailure", "major"),
-        "root_log": "DNS query timeout for core NF endpoint",
-        "down_alarm": ("ServiceUnreachable", "major"),
-        "down_kpi": ("user_throughput", -0.4),
-        "down_log": "User-plane session setup failed: unable to resolve PGW/UPF FQDN",
+        "root_alarms": [("NameServiceErrorRateHigh", "major"), ("ResolverLatencyCritical", "major")],
+        "root_logs": [
+            "Resolver timeout for core service FQDN with cache miss amplification",
+            "DNS worker pool reports SERVFAIL spike for telecom service discovery",
+        ],
+        "root_kpis": [("dns_latency", 1.7, "dns"), ("dns_error_rate", 1.2, "dns")],
+        "effect_alarms": [("ServiceDiscoveryImpact", "major"), ("SessionSetupImpact", "major")],
+        "effect_kpis": [("user_throughput", -0.35, "throughput")],
+        "effect_logs": ["Session setup delayed because service endpoint resolution failed"],
     },
     "prb_congestion": {
-        "root_alarm": ("HighPRBUtilization", "major"),
-        "root_log": "PRB utilization sustained > 90%",
-        "down_alarm": ("ThroughputDegraded", "minor"),
-        "down_kpi": ("user_throughput", -0.6),
-        "down_log": "Scheduler congestion, increased latency",
+        "root_alarms": [("RadioResourcePressure", "major"), ("CapacityHotspot", "major")],
+        "root_logs": [
+            "Scheduler reports sustained resource pressure during traffic surge",
+            "Radio admission control reduced bearer grants in congested sector",
+        ],
+        "root_kpis": [("prb_utilization", 0.92, "prb"), ("user_throughput", -0.55, "throughput")],
+        "effect_alarms": [("ThroughputExperienceDegraded", "minor"), ("LatencySloImpact", "minor")],
+        "effect_kpis": [("user_throughput", -0.5, "throughput")],
+        "effect_logs": ["Bearer scheduling delay increased during capacity hotspot"],
     },
 }
 
@@ -159,9 +194,9 @@ class IncidentGenerator:
         noise_model=None,
     ) -> Incident:
         topo = topology or build_reference_topology()
-        if fault_class not in FAULT_PROFILES:
+        if fault_class not in NOC_SCENARIO_TEMPLATES:
             raise ValueError(f"unknown fault_class: {fault_class}")
-        prof = FAULT_PROFILES[fault_class]
+        template = NOC_SCENARIO_TEMPLATES[fault_class]
         root_ne = topo.elements[root_node]
         inc = Incident(
             incident_id=f"INC-{self.rng.randint(1000, 9999)}",
@@ -172,10 +207,38 @@ class IncidentGenerator:
             ground_truth_roots=[root_node],
         )
 
-        # Root symptoms (fire first)
-        a_type, a_sev = prof["root_alarm"]
-        inc.alarms.append(Alarm(self._aid(), root_node, a_type, a_sev, 0, root_ne.domain))
-        inc.logs.append(LogLine(root_node, prof["root_log"], "ERROR", 1, root_ne.domain))
+        # Root symptoms fire first, but alarm/log wording varies by incident so
+        # diagnosis cannot solve the simulator through a one-to-one lookup.
+        a_type, a_sev = self.rng.choice(template["root_alarms"])
+        inc.alarms.append(
+            Alarm(self._aid(), root_node, a_type, a_sev, 0, root_ne.domain)
+        )
+        inc.logs.append(
+            LogLine(
+                root_node,
+                self.rng.choice(template["root_logs"]),
+                "ERROR",
+                1,
+                root_ne.domain,
+            )
+        )
+        for index, (kpi, delta, family) in enumerate(template.get("root_kpis", [])[:2]):
+            base = 100.0 if delta < 0 else 50.0
+            value = max(0.0, base * (1 + delta))
+            inc.kpis.append(
+                KpiPoint(
+                    root_node,
+                    kpi,
+                    base,
+                    value,
+                    index + 1,
+                    root_ne.domain,
+                    anomaly_score=abs(delta) * 8.0,
+                    persistence=0.45,
+                    metric_family=family,
+                    direction=-1 if delta < 0 else 1,
+                )
+            )
 
         # Downstream symptoms (fire slightly later -> temporal precedence).
         # Leaf nodes emit an ALARM STORM (several alarms each), so naive
@@ -184,17 +247,41 @@ class IncidentGenerator:
         for i, nid in enumerate(affected):
             ne = topo.elements[nid]
             t = 5 + i * 2
-            d_type, d_sev = prof["down_alarm"]
+            d_type, d_sev = self.rng.choice(template["effect_alarms"])
             is_leaf = not topo.children.get(nid)
             burst = 4 if is_leaf else 1     # leaves flood with repeated alarms
             for b in range(burst):
                 inc.alarms.append(
                     Alarm(self._aid(), nid, d_type, d_sev, t + b, ne.domain))
-            kpi, drop = prof["down_kpi"]
-            base = 99.0 if "rate" in kpi or "avail" in kpi or "access" in kpi else 50.0
-            inc.kpis.append(KpiPoint(nid, kpi, base, base * (1 + drop), t, ne.domain))
+            kpi, drop, family = self.rng.choice(template["effect_kpis"])
+            base = (
+                99.0 if "rate" in kpi or "avail" in kpi or "access" in kpi
+                else 50.0
+            )
+            inc.kpis.append(
+                KpiPoint(
+                    nid,
+                    kpi,
+                    base,
+                    max(0.0, base * (1 + drop)),
+                    t,
+                    ne.domain,
+                    anomaly_score=abs(drop) * 6.0,
+                    persistence=0.35,
+                    metric_family=family,
+                    direction=-1 if drop < 0 else 1,
+                )
+            )
             if i % 2 == 0:
-                inc.logs.append(LogLine(nid, prof["down_log"], "WARN", t + 1, ne.domain))
+                inc.logs.append(
+                    LogLine(
+                        nid,
+                        self.rng.choice(template["effect_logs"]),
+                        "WARN",
+                        t + 1,
+                        ne.domain,
+                    )
+                )
 
         # Distractor noise. If a noise_model is supplied, delegate to it.
         # Otherwise use the legacy behaviour: a red-herring hotspot + minor alarms.
@@ -317,7 +404,7 @@ class MissingRootAlarmNoise:
     """Drops the root FM alarm while leaving other modalities intact.
 
     This tests degraded telemetry: the Verifier may still accept the correct
-    cause if a class-specific ERROR-log signature remains on the root node.
+    cause if grounded ERROR-log/KPI evidence remains on the root node.
     Complete direct-root-observability loss is modeled by
     MissingRootEvidenceNoise below.
     """

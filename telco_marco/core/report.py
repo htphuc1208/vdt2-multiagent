@@ -80,6 +80,23 @@ def render_report(bb: Blackboard, inc=None) -> str:
                 f"cf={candidate.counterfactual_support:.3f} evidence={refs}"
             )
             out.append(f"       {candidate.rationale}")
+    if bb.knowledge_retrieval_audits:
+        out.append("")
+        out.append("--- KNOWLEDGE RETRIEVAL AUDIT (SOP/TICKET RAG) ---")
+        for audit in bb.knowledge_retrieval_audits[-20:]:
+            candidates = ",".join(
+                f"{item.document_id}:{item.score:.3f}"
+                for item in audit.candidates[:5]
+            ) or "-"
+            out.append(
+                f"  {audit.document_type:<6} mode={audit.mode:<12} "
+                f"latency={audit.latency_ms:.2f}ms redacted={audit.redacted} "
+                f"source={audit.source_agent} candidates={candidates}"
+            )
+            if audit.fallback_reason:
+                out.append(f"       fallback: {audit.fallback_reason}")
+            if audit.reranker_reason:
+                out.append(f"       reranker: {audit.reranker_reason}")
     if bb.llm_self_consistency:
         out.append("")
         out.append("--- LLM SELF-CONSISTENCY VOTE (bounded) ---")
@@ -111,8 +128,8 @@ def render_report(bb: Blackboard, inc=None) -> str:
     out.append("")
     if bb.verdict:
         v = bb.verdict
-        out.append("--- VERDICT ---")
-        out.append(f"  accepted={v.accepted}  conf={v.confidence:.3f}  "
+        out.append("--- TRIAGE VERDICT ---")
+        out.append(f"  status={bb.triage_status}  conf={v.confidence:.3f}  "
                    f"margin={v.margin:.3f}")
         out.append(f"  reason : {v.reason}")
     if bb.llm_arbitration_advice:
@@ -227,83 +244,25 @@ def render_report(bb: Blackboard, inc=None) -> str:
             kinds = "/".join(kind.value for kind in request.evidence_kinds)
             out.append(
                 f"  P{request.priority} {request.node_ref:<12} [{kinds}] "
+                f"status={request.status} · "
                 f"IG={request.expected_information_gain:.3f} · "
                 f"{request.rationale}"
             )
-    if bb.plan:
+    if bb.sop_recommendations:
         out.append("")
-        out.append("--- REMEDIATION PLAN (SOP-grounded) ---")
-        if bb.plan.provisional:
+        out.append("--- SOP RECOMMENDATIONS (NOC review) ---")
+        for item in bb.sop_recommendations:
             out.append(
-                f"  PROVISIONAL: {bb.plan.provisional_reason}"
+                f"  {item['sop_id']} v{item['version']} "
+                f"score={item['score']:.3f} · {item['title']}"
             )
-        for j, s in enumerate(bb.plan.steps, 1):
-            gate = " [HITL APPROVAL]" if s.requires_approval else ""
-            out.append(f"  {j}. ({s.sop_ref}) {s.description} "
-                       f"[risk={s.risk}]{gate}")
-            out.append(f"       rollback: {s.rollback}")
-        out.append(f"  overall risk: {bb.plan.overall_risk}")
-    if bb.llm_risk_review:
-        out.append("")
-        out.append("--- LLM RISK REVIEW (tightening-only) ---")
-        review = bb.llm_risk_review
-        out.append(
-            f"  decision={review.overall_decision} "
-            f"findings={len(review.findings)} · {review.summary}"
-        )
-        for finding in review.findings:
-            out.append(
-                f"  step {finding.action_step_index}: {finding.severity} "
-                f"+risk={finding.risk_delta:.3f} "
-                f"HITL={finding.requires_human_approval}"
-            )
-            out.append(f"       {finding.rationale}")
-            if finding.rollback_gap:
-                out.append(f"       rollback gap: {finding.rollback_gap}")
-    if bb.procedure_flow:
-        out.append("")
-        out.append("--- PROCEDURE FLOW (SOP-constrained) ---")
-        flow = bb.procedure_flow
-        out.append(
-            f"  sop={flow.sop_ref} executable={flow.executable} "
-            f"precondition_coverage={flow.precondition_coverage:.3f}"
-        )
-        if flow.blockers:
-            out.append(f"  blockers: {'; '.join(flow.blockers)}")
-        for step in flow.steps:
-            refs = ",".join(step.evidence_refs) if step.evidence_refs else "-"
-            status = "OK" if step.satisfied else "BLOCKED"
-            out.append(
-                f"  [{step.stage:<9}] {status:<7} {step.description} "
-                f"(evidence={refs})"
-            )
-    if bb.execution_trace:
-        out.append("")
-        out.append("--- EXECUTION TRACE (sandboxed) ---")
-        trace = bb.execution_trace
-        out.append(
-            f"  status={trace.status} plan={trace.plan_id or '-'} "
-            f"flow={trace.procedure_flow_id or '-'}"
-        )
-        if trace.blockers:
-            out.append(f"  blockers: {'; '.join(trace.blockers)}")
-        for result in trace.results:
-            refs = ",".join(result.evidence_refs) if result.evidence_refs else "-"
-            out.append(
-                f"  {result.action_step_index}. {result.status:<8} "
-                f"tool={result.tool:<22} evidence={refs}"
-            )
-            out.append(f"       {result.output}")
-    if bb.validation:
-        out.append("")
-        out.append("--- VALIDATION ---")
-        out.append(f"  success={bb.validation.success} · {bb.validation.note}")
+            for step in item["recommended_steps"][:5]:
+                out.append(f"       - {step}")
     if bb.llm_usage_audit:
         out.append("")
         out.append("--- LLM USAGE AUDIT ---")
         out.append(
             f"  active={bb.llm_usage_audit.active_count} "
-            f"fallback={bb.llm_usage_audit.fallback_count} "
             f"calls={bb.llm_usage_audit.calls} "
             f"tokens={bb.llm_usage_audit.prompt_tokens}+"
             f"{bb.llm_usage_audit.completion_tokens} "
@@ -335,7 +294,7 @@ def render_report(bb: Blackboard, inc=None) -> str:
                 out.append(f"      caveat: {item.caveat}")
     if bb.operator_brief:
         out.append("")
-        out.append("--- LLM OPERATOR BRIEF (grounded) ---")
+        out.append("--- OPERATOR HANDOFF BRIEF (grounded) ---")
         for line in bb.operator_brief.splitlines():
             out.append(f"  {line}")
     out.append("=" * 72)

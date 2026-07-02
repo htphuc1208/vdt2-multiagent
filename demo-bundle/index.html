@@ -91,9 +91,8 @@
       <p class="muted">Generated demo/defense artifact</p>
       <h1>TELCO-MARCO Demo Bundle</h1>
       <p>
-        Landing page cho một run tái lập của hệ thống multi-agent AI xử lý sự
-        cố mạng viễn thông: incident report, claim ledger, SOTA-readiness,
-        proxy ablation và dữ liệu distill planner.
+        Bundle tái lập cho diagnostic copilot: incident report, claim ledger,
+        SOTA-readiness và proxy ablation.
       </p>
       <p style="margin-top:14px">
         <span class="tag ok">accepted</span>
@@ -124,15 +123,15 @@
         <p class="muted">
           root=100.0%,
           fault=100.0%,
-          unsafe=0.0%
+          conclusive=100.0%,
+          error=0.0%
         </p>
       </article>
       <article class="card">
         <h2>Audit footprint</h2>
         <p class="metric">5</p>
         <p class="muted">
-          defense claims; LLM active=1,
-          fallback=9
+          defense claims; LLM active=9
         </p>
       </article>
     </section>
@@ -149,7 +148,6 @@
           <li><a href="SOTA_DEFENSE_CARD.md">SOTA_DEFENSE_CARD.md</a></li>
           <li><a href="sota_readiness.json">sota_readiness.json</a></li>
           <li><a href="sota_ablation.json">sota_ablation.json</a></li>
-          <li><a href="planner_distill.jsonl">planner_distill.jsonl</a></li>
           <li><a href="manifest.json">manifest.json</a></li>
           <li><a href="incident_report.txt">incident_report.txt</a></li>
         </ul>
@@ -158,9 +156,8 @@
         <h2>Luận điểm bảo vệ</h2>
         <p>
           TELCO-MARCO không chỉ là RCA metric-only. Bundle này chứng minh một
-          pipeline vận hành: LLM perception/fusion → hypothesis → grounded
-          debate/verification → EWAC arbitration → SOP-constrained remediation
-          → validation/audit.
+          pipeline trợ lý: LLM perception/fusion → hypothesis → grounded
+          debate/verification → EWAC arbitration → active telemetry → NOC handoff.
         </p>
       </article>
     </section>
@@ -174,13 +171,13 @@
             <th>Family gap</th>
             <th>Root</th>
             <th>Fault</th>
-            <th>Accept</th>
-            <th>Unsafe</th>
-            <th>E2E</th>
+            <th>Conclusive</th>
+            <th>Error</th>
+            <th>Handoff</th>
           </tr>
         </thead>
         <tbody>
-          <tr><td>full_telco_marco</td><td>none: multimodal + weighted consensus + workflow + SOP gates</td><td>66.7%</td><td>66.7%</td><td>66.7%</td><td>0.0%</td><td>66.7%</td></tr><tr><td>no_TAMO_proxy_single_agent_rag</td><td>no tool-assisted multimodal/topology fusion</td><td>0.0%</td><td>0.0%</td><td>83.3%</td><td>83.3%</td><td>0.0%</td></tr><tr><td>no_mABC_proxy_flat_vote</td><td>no evidence-weighted specialist consensus</td><td>16.7%</td><td>33.3%</td><td>83.3%</td><td>66.7%</td><td>0.0%</td></tr><tr><td>no_MAS_SLM_proxy_signature_only</td><td>root/fault prediction without planner/executor/HITL workflow</td><td>66.7%</td><td>66.7%</td><td>66.7%</td><td>0.0%</td><td>0.0%</td></tr><tr><td>no_FoA_proxy_relaxed_safety_gates</td><td>diagnosis allowed without verification/uncertainty gates</td><td>50.0%</td><td>66.7%</td><td>66.7%</td><td>16.7%</td><td>50.0%</td></tr>
+          <tr><td>full_telco_marco</td><td>none: multimodal + weighted consensus + active telemetry + handoff</td><td>100.0%</td><td>83.3%</td><td>50.0%</td><td>0.0%</td><td>50.0%</td></tr><tr><td>no_FoA_proxy_relaxed_safety_gates</td><td>diagnosis allowed without verification/uncertainty gates</td><td>83.3%</td><td>66.7%</td><td>33.3%</td><td>0.0%</td><td>33.3%</td></tr>
         </tbody>
       </table>
     </section>

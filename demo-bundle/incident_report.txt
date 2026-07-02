@@ -4,177 +4,225 @@ TELCO-MARCO REPORT  ·  incident INC-2824
 Title           : Core DNS resolution failure
 Ground truth    : roots=CORE-DNS1 class=dns_resolution_failure
 Iterations      : 1
-Evidence items  : 15
+Evidence items  : 17
 
 --- AGENT TRACE (EDGAR loop) ---
   [START               ] coordinator          Incident INC-2824: Core DNS resolution failure
-  [EVIDENCE            ] alarm_agent          Ingested 11 alarms; earliest critical/major: DNSResolutionFailure@CORE-DNS1
-  [EVIDENCE            ] kpi_agent            Detected 1 KPI anomalies
+  [EVIDENCE            ] alarm_agent          Ingested 11 alarms; earliest critical/major: NameServiceErrorRateHigh@CORE-DNS1
+  [EVIDENCE            ] kpi_agent            Detected 3 KPI anomalies
   [EVIDENCE            ] log_agent            Extracted 2 log signatures
   [EVIDENCE            ] topology_agent       Computed blast radius over 4 NEs
   [EVIDENCE            ] observation_fusion   Built time-aligned multimodal observation profile for 4 nodes
+  [EVIDENCE            ] llm_observation_fusion LLM interpreted fused observations for 4 nodes
   [EVIDENCE            ] coordinator          TACG built: 4 symptom nodes
   [DIAGNOSIS           ] diagnostic_tool_agent Diagnostic tool audit generated 4 candidates
-  [DIAGNOSIS           ] causal_analyst       Ranked candidate roots (early-alarm seeds + causal coverage)
-  [DIAGNOSIS           ] hypothesis_generator fault-class for CELL-102 inferred from KB evidence: cell_outage
-  [DIAGNOSIS           ] hypothesis_generator Generated 3 competing hypotheses
-  [GROUNDED_ARBITRATION] verifier             Verified hypothesis CORE-DNS1: True (signature=True, modalities=3, propagation=1.00, uncertainty=0.00)
-  [GROUNDED_ARBITRATION] verifier             Verified hypothesis SVC-DATA: False (signature=False, modalities=3, propagation=1.00, uncertainty=0.60)
-  [GROUNDED_ARBITRATION] verifier             Verified hypothesis CELL-102: False (signature=False, modalities=1, propagation=1.00, uncertainty=0.70)
-  [GROUNDED_ARBITRATION] agent_chain_audit    Agent-chain audit passed for CORE-DNS1: support=1.00, participation=1.00
-  [GROUNDED_ARBITRATION] consensus_robustness_auditor Consensus robustness audit generated: drop_stable=True, flip_stable=True, worst_support=0.78
-  [GROUNDED_ARBITRATION] judge                Verdict: ACCEPT CORE-DNS1 conf=0.86 margin=0.51
+  [DIAGNOSIS           ] llm_hypothesis_agent LLM primary hypothesis: CORE-DNS1 (NameServiceError), citing 2 evidence items
+  [DIAGNOSIS           ] llm_hypothesis_agent Added 1 LLM-first hypotheses (GVL/EWAC guarded)
+  [DIAGNOSIS           ] coordinator          LLM-first diagnosis produced 1 valid hypotheses
+  [GROUNDED_ARBITRATION] verifier             LLM-verified hypothesis CORE-DNS1: True (root_signal=True, propagation=0.90, uncertainty=0.10)
+  [GROUNDED_ARBITRATION] llm_structured_critic Applied 1 LLM structured critiques
+  [GROUNDED_ARBITRATION] llm_arbitration_advisor LLM arbitration advisor ranked CORE-DNS1/NameServiceError first with confidence=0.90
+  [GROUNDED_ARBITRATION] judge                EWAC policy source: default_interpretable
+  [GROUNDED_ARBITRATION] agent_chain_audit    Agent-chain audit passed for CORE-DNS1: support=0.88, participation=1.00
+  [GROUNDED_ARBITRATION] consensus_robustness_auditor Consensus robustness audit generated: drop_stable=True, flip_stable=True, worst_support=0.66
+  [GROUNDED_ARBITRATION] judge                Verdict: ACCEPT CORE-DNS1 conf=0.80 margin=0.80
+  [GROUNDED_ARBITRATION] llm_counterfactual_auditor LLM counterfactual audit stored 2 checks (risk=0.55, robustness=0.45)
+  [GROUNDED_ARBITRATION] judge                EWAC policy source: default_interpretable
+  [GROUNDED_ARBITRATION] agent_chain_audit    Agent-chain audit passed for CORE-DNS1: support=0.88, participation=1.00
+  [GROUNDED_ARBITRATION] consensus_robustness_auditor Consensus robustness audit generated: drop_stable=True, flip_stable=True, worst_support=0.66
+  [GROUNDED_ARBITRATION] judge                Verdict: ACCEPT CORE-DNS1 conf=0.74 margin=0.74
+  [GROUNDED_ARBITRATION] coordinator          Re-adjudicated after LLM counterfactual stress-test tightened uncertainty
   [GROUNDED_ARBITRATION] debate_moderator     Generated grounded LLM debate transcript
-  [ACTION              ] remediation_planner  Built plan from SOP-CORE-03 ('Core DNS recovery') with 4 steps (retrieval score=1.065)
-  [REMEDIATION         ] risk_safety          Risk assessed: overall=0.204, 0/4 steps require human approval (HITL)
-  [ACTION              ] procedure_flow       Procedure flow executable from SOP-CORE-03: precondition_coverage=1.00
-  [EXECUTION           ] tool_execution       Sandbox executed 4 SOP/tool steps
-  [REMEDIATION         ] validation           Validation: SUCCESS - Simulated remediation cleared alarms and restored KPIs.
-  [REPORT              ] llm_usage_auditor    LLM usage audit generated: active=1, fallback=9
+  [HANDOFF             ] coordinator          Diagnosis complete; preparing NOC handoff without network actions.
+  [HANDOFF             ] sop_recommendation   Retrieved 1 approved SOP recommendations
+  [HANDOFF             ] llm_incident_brief   Generated grounded operator brief for NOC handoff
+  [REPORT              ] llm_usage_auditor    LLM usage audit generated: active=9, calls=0, gvl_rejected=0/1
   [REPORT              ] sota_alignment_auditor SOTA alignment card generated: readiness=1.00
 
 --- TIME-ALIGNED OBSERVATION PROFILE ---
-  modalities=alarm,kpi,log time_span=0..16
-  CORE-DNS1    score=0.827 role=candidate t=0..1 modalities=alarm:1,log:1 metric=- downstream=1.000
-  SVC-DATA     score=0.768 role=candidate t=5..8 modalities=alarm:4,kpi:1,log:1 metric=user_throughput downstream=0.000
-  CELL-102     score=0.253 role=candidate t=0..7 modalities=alarm:5 metric=- downstream=0.000
-  CORE-UPF1    score=0.073 role=symptom   t=16..16 modalities=alarm:1 metric=- downstream=0.000
+  modalities=alarm,kpi,log time_span=0..22
+  CORE-DNS1    score=1.000 role=candidate t=0..2 modalities=alarm:1,kpi:2,log:1 metric=dns downstream=1.000
+  SVC-DATA     score=0.550 role=symptom   t=5..8 modalities=alarm:4,kpi:1,log:1 metric=throughput downstream=0.000
+  TR-LINK-A    score=0.167 role=symptom   t=6..22 modalities=alarm:5 metric=- downstream=0.000
+  TR-HUB1      score=0.073 role=symptom   t=17..17 modalities=alarm:1 metric=- downstream=0.000
+
+--- LLM OBSERVATION INTERPRETATION (bounded) ---
+  DNS service degradation on CORE-DNS1 preceded service discovery impact on SVC-DATA; transport environmental warnings are later and minor.
+  CORE-DNS1    role=candidate conf=0.850 evidence=ev-824d525d,ev-451d7bd0,ev-9b20c7ac,ev-86a44968
+       Earliest evidence shows DNS error rate and latency spikes; subsequent service impact on SVC-DATA aligns with DNS dependency in topology.
+  SVC-DATA     role=symptom   conf=0.750 evidence=ev-2f696fe3,ev-42005e9e,ev-ae07aadd,ev-77c78bec,ev-6ec5d019,ev-c2828ff3
+       Clear temporal and functional link to DNS failure: ServiceDiscoveryImpact alarms and log indicating resolution failure after DNS issues, but cannot exclude independent cause.
+       risk: Possible independent service issue if DNS is not the root cause
+  TR-LINK-A    role=context   conf=0.300 evidence=ev-9656c417,ev-e7393c55,ev-35162912,ev-be5e9f00,ev-146e83c1
+       Minor environment warnings appear after the main incident, with no direct topological link to DNS or SVC-DATA; likely unrelated environmental issue.
+       risk: Ambiguity: could be coincidental or secondary impact
+  TR-HUB1      role=context   conf=0.200 evidence=ev-98542de8
+       Single minor alarm at t=17, later than other events; no clear association with core incident.
+       risk: Very weak signal, possible false positive
 
 --- DIAGNOSTIC TOOL AUDIT (TAMO/FoA-style) ---
-  tools=root_localizer,fault_classifier,sop_matcher,propagation_checker
-  CORE-DNS1    root=0.865 fault=dns_resolution_failure:1.000 sop=SOP-CORE-03:1.000 cov=0.500 spec=1.000 cf=0.825 evidence=ev-9a1f5fd2,ev-38864fd7,ev-f59a328b,ev-4cd55be7,ev-9e651036,ev-f20f488b
-       root_localizer direct=1.00, profile=0.83, coverage=0.50, specificity=1.00, temporal=1.00; fault_classifier=alarm signature; sop_match=SOP-CORE-03
-  SVC-DATA     root=0.744 fault=dns_resolution_failure:1.000 sop=SOP-CORE-03:1.000 cov=0.250 spec=1.000 cf=0.738 evidence=ev-38864fd7,ev-f59a328b,ev-4cd55be7,ev-9e651036,ev-f20f488b,ev-2e0d90a6
-       root_localizer direct=1.00, profile=0.77, coverage=0.25, specificity=1.00, temporal=0.60; fault_classifier=alarm signature; sop_match=SOP-CORE-03
-  CELL-102     root=0.401 fault=cell_outage:0.277 sop=SOP-RAN-01:1.000 cov=0.250 spec=1.000 cf=0.287 evidence=ev-c830c2da,ev-3c568e42,ev-9e6dbce6,ev-b5aafba6,ev-7c7d11fc
-       root_localizer direct=0.00, profile=0.25, coverage=0.25, specificity=1.00, temporal=1.00; fault_classifier=KB lexical match; sop_match=SOP-RAN-01
-  CORE-UPF1    root=0.202 fault=dns_resolution_failure:0.259 sop=SOP-CORE-03:1.000 cov=0.750 spec=0.250 cf=0.323 evidence=ev-c830c2da,ev-3c568e42,ev-9e6dbce6,ev-38864fd7,ev-f59a328b,ev-b5aafba6
-       root_localizer direct=0.00, profile=0.07, coverage=0.75, specificity=0.25, temporal=0.00; fault_classifier=KB lexical match; sop_match=SOP-CORE-03
+  tools=root_localizer,sop_matcher,propagation_checker
+  CORE-DNS1    root=0.900 fault=unknown_fault:0.800 sop=SOP-CORE-03:1.000 cov=0.500 spec=1.000 cf=0.825 evidence=ev-824d525d,ev-2f696fe3,ev-42005e9e,ev-ae07aadd,ev-77c78bec,ev-451d7bd0
+       root_localizer direct=1.00, profile=1.00, coverage=0.50, specificity=1.00, temporal=1.00; fault_hint=dns:metric-family profile; sop_match=SOP-CORE-03
+  SVC-DATA     root=0.700 fault=unknown_fault:0.421 sop=SOP-CORE-03:1.000 cov=0.250 spec=1.000 cf=0.738 evidence=ev-2f696fe3,ev-42005e9e,ev-ae07aadd,ev-77c78bec,ev-6ec5d019,ev-c2828ff3
+       root_localizer direct=1.00, profile=0.55, coverage=0.25, specificity=1.00, temporal=0.60; fault_hint=throughput:metric-family profile; sop_match=SOP-CORE-03
+  TR-LINK-A    root=0.261 fault=unknown_fault:0.000 sop=SOP-TRN-01:1.000 cov=0.500 spec=0.333 cf=0.264 evidence=ev-2f696fe3,ev-42005e9e,ev-9656c417,ev-ae07aadd,ev-77c78bec,ev-e7393c55
+       root_localizer direct=0.00, profile=0.17, coverage=0.50, specificity=0.33, temporal=0.52; fault_hint=unknown_fault:no metric-family hint; sop_match=SOP-TRN-01
+  TR-HUB1      root=0.206 fault=unknown_fault:0.000 sop=SOP-TRN-01:1.000 cov=0.750 spec=0.273 cf=0.326 evidence=ev-2f696fe3,ev-42005e9e,ev-9656c417,ev-ae07aadd,ev-77c78bec,ev-e7393c55
+       root_localizer direct=0.00, profile=0.07, coverage=0.75, specificity=0.27, temporal=0.00; fault_hint=unknown_fault:no metric-family hint; sop_match=SOP-TRN-01
+
+--- KNOWLEDGE RETRIEVAL AUDIT (SOP/TICKET RAG) ---
+  sop    mode=bm25-memory  latency=0.94ms redacted=True source=diagnostic_tool_agent candidates=SOP-CORE-03:1.000
+       fallback: index not configured
+  sop    mode=bm25-memory  latency=0.47ms redacted=True source=diagnostic_tool_agent candidates=SOP-TRN-01:1.000
+       fallback: index not configured
+  sop    mode=bm25-memory  latency=0.35ms redacted=True source=diagnostic_tool_agent candidates=SOP-TRN-01:1.000
+       fallback: index not configured
+  sop    mode=bm25-memory  latency=0.54ms redacted=True source=diagnostic_tool_agent candidates=SOP-CORE-03:1.000
+       fallback: index not configured
+  ticket mode=bm25-memory  latency=2.03ms redacted=True source=judge candidates=TKT-9010:1.000
+       fallback: index not configured
+  ticket mode=bm25-memory  latency=2.00ms redacted=True source=judge candidates=TKT-9010:1.000
+       fallback: index not configured
+  sop    mode=bm25-memory  latency=2.54ms redacted=True source=sop_recommendation candidates=SOP-CORE-03:1.000,SOP-CORE-01:0.984,SOP-RAN-01:0.968
+       fallback: index not configured
 
 --- HYPOTHESIS RANKING (EWAC) ---
-  1. CORE-DNS1  [dns_resolution_failure] conf=0.858  (E=0.7 S=1.0 G=0.75 P=0.567 T=1.0 K=1.0 D=1.0 CP=0.0 LA=0.0 LC=0.0 R=0.0 V=1.0 U=0.0)  verified=True uncertainty=0.000
-  2. SVC-DATA   [dns_resolution_failure] conf=0.348  (E=0.6 S=1.0 G=0.625 P=0.581 T=0.25 K=1.0 D=1.0 CP=0.0 LA=0.0 LC=0.0 R=0.333 V=0.0 U=0.6)  verified=False uncertainty=0.600
-       rebuttals: Explains less than half of observed symptoms.
-       missing: expected root alarm 'DNSResolutionFailure' or matching ERROR log on SVC-DATA
-  3. CELL-102   [cell_outage] conf=0.010  (E=0.6 S=0.333 G=0.625 P=0.583 T=0.0 K=1.0 D=0.0 CP=0.0 LA=0.0 LC=0.0 R=0.667 V=0.0 U=0.7)  verified=False uncertainty=0.700
-       rebuttals: Support comes from a single telemetry modality (weak cross-validation).; Explains less than half of observed symptoms.
-       missing: expected root alarm 'CellDown' or matching ERROR log on CELL-102; a second independent telemetry modality
+  1. CORE-DNS1  [NameServiceError] conf=0.745  (E=1.0 S=0.667 G=0.75 P=1.0 T=1.0 K=0.9 D=1.0 CP=0.0 LA=0.93 LC=0.0 R=1.0 V=1.0 U=0.18)  verified=True uncertainty=0.180
+       rebuttals: Hypothesis claims downstream impact on SVC-DATA but no evidence from SVC-DATA (e.g., service discovery failure) is cited.; Environment warnings on TR-LINK-A and TR-HUB1 are dismissed as minor without evidence that they are unrelated.; LLM counterfactual needs_evidence: Environment warnings on TR-LINK-A and TR-HUB1 are unrelated to the DNS issue — The hypothesis dismisses these minor alarms as unrelated, but without evidence (e.g., logs showing no correlation or independent fault cause) they could indicate a broader system problem (power/cooling) that might affect multiple nodes, potentially complicating root cause.; LLM counterfactual needs_evidence: Service discovery impact on SVC-DATA is directly caused by CORE-DNS1 failure — Temporal correlation supports this, but direct evidence of DNS query failures from SVC-DATA to CORE-DNS1 (e.g., packet captures, DNS resolver logs) is missing. Without it, other causes (e.g., local service misconfiguration) cannot be fully excluded.
+       missing: Evidence from SVC-DATA showing service discovery failure or throughput drop to support claimed downstream consistency.; Evidence from TR-LINK-A and TR-HUB1 to assess relevance of environment warnings.; Environment warnings on TR-LINK-A and TR-HUB1 are unrelated to the DNS issue; Service discovery impact on SVC-DATA is directly caused by CORE-DNS1 failure
 
---- VERDICT ---
-  accepted=True  conf=0.858  margin=0.509
-  reason : accepted: fault signature verified with low uncertainty and sufficient margin over alternatives (conf=0.86, margin=0.51, uncertainty=0.00, agent_support=1.00)
+--- TRIAGE VERDICT ---
+  status=conclusive_triage  conf=0.745  margin=0.745
+  reason : accepted: grounded root evidence verified with low uncertainty and sufficient margin over alternatives (conf=0.74, margin=0.74, uncertainty=0.18, agent_support=0.88)
+
+--- LLM ARBITRATION ADVICE (bounded) ---
+  #1 CORE-DNS1 [NameServiceError] conf=0.900 evidence=ev-824d525d,ev-451d7bd0
+       Verified hypothesis with direct root alarm (NameServiceErrorRateHigh) and KPI (dns_latency +170%) on CORE-DNS1 at t=0s and t=1s, showing temporal precedence over downstream symptoms. High propagation and temporal consistency (0.9). Fault class supported and root signal present.
+       risk: Missing direct evidence from SVC-DATA (e.g., service discovery failure) to confirm claimed downstream impact.; Environment warnings on TR-LINK-A and TR-HUB1 dismissed as minor without evidence that they are unrelated.
+
+--- LLM COUNTERFACTUAL AUDIT (tightening-only) ---
+  risk=0.550 robustness=0.450 · The verdict attributes root cause to CORE-DNS1 with high confidence, but residual uncertainties remain: environment warnings on TR-LINK-A and TR-HUB1 are dismissed without evidence of independence, and direct proof of DNS query failure from SVC-DATA is missing. These gaps represent low but nonzero risk.
+  needs_evidence CORE-DNS1 [NameServiceError] ΔU=0.050 evidence=ev-9656c417,ev-e7393c55,ev-98542de8,ev-35162912,ev-be5e9f00,ev-146e83c1 requests=req-96bee921,req-1e8f36bc
+       Environment warnings on TR-LINK-A and TR-HUB1 are unrelated to the DNS issue
+       The hypothesis dismisses these minor alarms as unrelated, but without evidence (e.g., logs showing no correlation or independent fault cause) they could indicate a broader system problem (power/cooling) that might affect multiple nodes, potentially complicating root cause.
+  needs_evidence CORE-DNS1 [NameServiceError] ΔU=0.030 evidence=ev-2f696fe3,ev-6ec5d019,ev-c2828ff3 requests=req-c2ee2ed8
+       Service discovery impact on SVC-DATA is directly caused by CORE-DNS1 failure
+       Temporal correlation supports this, but direct evidence of DNS query failures from SVC-DATA to CORE-DNS1 (e.g., packet captures, DNS resolver logs) is missing. Without it, other causes (e.g., local service misconfiguration) cannot be fully excluded.
+
+--- LLM STRUCTURED CRITIQUE (grounded) ---
+  [prosecute] hyp-1e80f2e5 evidence=ev-824d525d,ev-451d7bd0
+       Direct alarm NameServiceErrorRateHigh and KPI dns_latency +170% on CORE-DNS1 at t=0 and t=1 strongly indicate a name service error at the node.
+  [defend   ] hyp-1e80f2e5 evidence=ev-824d525d,ev-451d7bd0
+       Hypothesis claims downstream impact on SVC-DATA but no evidence from SVC-DATA (e.g., service discovery failure) is cited. Environment warnings on TR-LINK-A and TR-HUB1 are dismissed as minor without evidence that they are unrelated.
 
 --- AGENT-CHAIN CONSENSUS AUDIT ---
-  root=CORE-DNS1 [dns_resolution_failure] support=1.000 participation=1.000 passed=True
+  root=CORE-DNS1 [NameServiceError] support=0.880 participation=1.000 passed=True
   - data_detective       for     w=0.16 · root hypothesis has strong direct/corroborating telemetry
   - dependency_explorer  for     w=0.16 · topology/temporal/propagation checks support causality
-  - fault_mapper         for     w=0.14 · fault signature/profile maps to the proposed root
+  - fault_mapper         for     w=0.14 · grounded root evidence maps to the proposed root
   - verifier             for     w=0.22 · GVL verified the hypothesis with low uncertainty
-  - defender             for     w=0.12 · few unresolved rebuttals remain
+  - defender             against w=0.12 · strong rebuttals remain unresolved
   - ticket_historian     for     w=0.08 · similar historical ticket/SOP prior supports the root
   - judge                for     w=0.12 · EWAC confidence and margin satisfy acceptance thresholds
 
 --- CONSENSUS ROBUSTNESS AUDIT (single-agent stress) ---
-  drop_stable=True flip_stable=True worst_support=0.780 worst_participation=1.000
-  - drop data_detective       support=1.000 participation=1.000 passed=True
-  - flip data_detective       support=0.840 participation=1.000 passed=True
-  - drop dependency_explorer  support=1.000 participation=1.000 passed=True
-  - flip dependency_explorer  support=0.840 participation=1.000 passed=True
-  - drop fault_mapper         support=1.000 participation=1.000 passed=True
-  - flip fault_mapper         support=0.860 participation=1.000 passed=True
-  - drop verifier             support=1.000 participation=1.000 passed=True
-  - flip verifier             support=0.780 participation=1.000 passed=True
+  drop_stable=True flip_stable=True worst_support=0.660 worst_participation=1.000
+  - drop data_detective       support=0.857 participation=1.000 passed=True
+  - flip data_detective       support=0.720 participation=1.000 passed=True
+  - drop dependency_explorer  support=0.857 participation=1.000 passed=True
+  - flip dependency_explorer  support=0.720 participation=1.000 passed=True
+  - drop fault_mapper         support=0.861 participation=1.000 passed=True
+  - flip fault_mapper         support=0.740 participation=1.000 passed=True
+  - drop verifier             support=0.846 participation=1.000 passed=True
+  - flip verifier             support=0.660 participation=1.000 passed=True
 
---- REMEDIATION PLAN (SOP-grounded) ---
-  1. (SOP-CORE-03) Verify DNS server health and reachability [risk=0.068]
-       rollback: n/a
-  2. (SOP-CORE-03) Fail over to secondary DNS resolver [risk=0.204]
-       rollback: revert to primary on recovery
-  3. (SOP-CORE-03) Flush stale DNS caches on affected NFs [risk=0.136]
-       rollback: n/a
-  4. (SOP-CORE-03) Restore primary DNS and validate FQDN resolution [risk=0.136]
-       rollback: n/a
-  overall risk: 0.204
+--- ACTIVE EVIDENCE REQUESTS ---
+  P2 TR-LINK-A    [log/kpi] status=unavailable · IG=0.300 · Check logs for environment warnings and correlate with DNS error timeline to determine if they stem from a common cause or are independent.
+  P2 TR-HUB1      [log/kpi] status=unavailable · IG=0.300 · Same as TR-LINK-A; environment warning at t=17 needs context.
+  P1 SVC-DATA     [log/kpi] status=unavailable · IG=0.400 · Collect DNS resolver logs and packet captures to confirm failed queries to CORE-DNS1.
 
---- PROCEDURE FLOW (SOP-constrained) ---
-  sop=SOP-CORE-03 executable=True precondition_coverage=1.000
-  [observe  ] OK      Precondition: DNSResolutionFailure alarm (evidence=ev-9a1f5fd2,ev-38864fd7,ev-f59a328b,ev-4cd55be7)
-  [observe  ] OK      Precondition: session setup failures (evidence=ev-2e0d90a6)
-  [diagnose ] OK      Use accepted hypothesis CORE-DNS1/dns_resolution_failure as the procedure anchor (evidence=ev-9a1f5fd2,ev-38864fd7,ev-f59a328b,ev-4cd55be7,ev-9e651036,ev-f20f488b,ev-0cf05bee,ev-2e0d90a6)
-  [remediate] OK      Verify DNS server health and reachability (evidence=-)
-  [remediate] OK      Fail over to secondary DNS resolver (evidence=-)
-  [remediate] OK      Flush stale DNS caches on affected NFs (evidence=-)
-  [remediate] OK      Restore primary DNS and validate FQDN resolution (evidence=-)
-  [validate ] OK      Validate post-remediation alarm clearance and KPI recovery (evidence=-)
-
---- EXECUTION TRACE (sandboxed) ---
-  status=executed plan=plan-05676178 flow=flow-65514b0b
-  1. executed tool=read_observability     evidence=ev-9a1f5fd2,ev-38864fd7,ev-f59a328b,ev-4cd55be7
-       read-only probe completed on CORE-DNS1: observed_root_alarms=1, observed_root_logs=1, affected_kpis=1
-  2. executed tool=simulated_remediation  evidence=ev-9a1f5fd2,ev-38864fd7,ev-f59a328b,ev-4cd55be7
-       simulated NOC action applied to CORE-DNS1 under SOP=SOP-CORE-03; rollback=revert to primary on recovery
-  3. executed tool=simulated_remediation  evidence=ev-9a1f5fd2,ev-38864fd7,ev-f59a328b,ev-4cd55be7
-       simulated NOC action applied to CORE-DNS1 under SOP=SOP-CORE-03; rollback=n/a
-  4. executed tool=read_observability     evidence=ev-9a1f5fd2,ev-38864fd7,ev-f59a328b,ev-4cd55be7
-       read-only probe completed on CORE-DNS1: observed_root_alarms=1, observed_root_logs=1, affected_kpis=1
-
---- VALIDATION ---
-  success=True · Simulated remediation cleared alarms and restored KPIs.
+--- SOP RECOMMENDATIONS (NOC review) ---
+  SOP-CORE-03 v1.0 score=1.000 · Core DNS recovery
+       - Verify DNS server health and reachability
+       - Fail over to secondary DNS resolver
+       - Flush stale DNS caches on affected NFs
+       - Restore primary DNS and confirm FQDN resolution
 
 --- LLM USAGE AUDIT ---
-  active=1 fallback=9
-  - LLMObservationFusionAgent: FALLBACK · semantic interpretation of fused alarm/KPI/log/topology profile
+  active=9 calls=0 tokens=0+0 cost=$0.000000
+  GVL rejected=0/1 guardrail rejected=0
+  - LLMObservationFusionAgent: ACTIVE · semantic interpretation of fused alarm/KPI/log/topology profile
       artifact: LLMObservationInterpretation
       guardrail: validated node/evidence IDs; can only nudge profile roles/scores
-  - LLMHypothesisAgent: FALLBACK · primary root/fault hypothesis generation
+  - LLMHypothesisAgent: ACTIVE · primary root/fault hypothesis generation
       artifact: Hypothesis(source_agent=llm_hypothesis_agent)
       guardrail: root node must exist and cite >=2 real evidence IDs; GVL/EWAC still decide
+  - LLMVerifierAgent: ACTIVE · bounded grounded verification of candidate hypotheses
+      artifact: Hypothesis.verification_details(llm_based=True)
+      guardrail: validated schema/evidence IDs; verified=True requires cited direct root telemetry
   - LLMSelfConsistencySampler: NOT_APPLICABLE · multi-sample diagnosis agreement check
       artifact: LLMSelfConsistencyVote
       guardrail: validated root/fault/evidence IDs; EWAC component LC only; cannot bypass gates
-  - LLMStructuredCriticAgent: FALLBACK · falsification-oriented arbitration critique
+  - LLMStructuredCriticAgent: ACTIVE · falsification-oriented arbitration critique
       artifact: Argument(source_agent=llm_structured_critic)
       guardrail: validated hypothesis/evidence IDs; can add rebuttals, cannot accept verdict
-  - LLMArbitrationAdvisorAgent: FALLBACK · bounded consensus-side ranking advice
+  - LLMArbitrationAdvisorAgent: ACTIVE · bounded consensus-side ranking advice
       artifact: LLMArbitrationAdvice
       guardrail: EWAC component LA only; cannot bypass verification/uncertainty/margin gates
-  - LLMCounterfactualAuditAgent: FALLBACK · pre-remediation counterfactual stress-test
+  - LLMCounterfactualAuditAgent: ACTIVE · pre-handoff counterfactual stress-test
       artifact: LLMCounterfactualAudit
       guardrail: tightening-only: may add rebuttals, uncertainty and telemetry requests; never approves
   - LLMEvidencePlannerAgent: NOT_APPLICABLE · active telemetry request planning
       artifact: InformationRequest
       guardrail: validated node IDs and evidence kinds; observations only
-  - LLMRemediationPlannerAgent: FALLBACK · SOP-grounded remediation planning
-      artifact: ActionPlan(source_agent=llm_remediation_planner)
-      guardrail: SOP id/actions must match retrieved SOP; rollback required
-  - LLMProvisionalSOPDraftAgent: NOT_APPLICABLE · long-tail SOP-gap handoff drafting
-      artifact: ActionPlan(provisional=True)
-      guardrail: read-only/handoff/safety-hold only; automation blocked
-  - LLMToolRouter: FALLBACK · sandbox executor tool routing
-      artifact: ExecutionTrace(tool=...)
-      guardrail: whitelisted tools only; invalid tool names/indices discarded
-  - LLMRiskReviewerAgent: FALLBACK · tightening-only safety review over SOP plan
-      artifact: LLMRiskReview
-      guardrail: can only increase risk, require HITL, or block; never approves
+  - SOPRecommendation: ACTIVE · retrieve approved SOPs for human NOC review
+      artifact: Blackboard.sop_recommendations
+      guardrail: recommendation only; no network tool or change interface exists
   - DebateModerator: ACTIVE · grounded prosecutor/defender/judge transcript
       artifact: debate_transcript
       guardrail: natural-language rendering of blackboard artifacts only
-  - LLMIncidentBriefAgent: FALLBACK · operator-facing NOC handoff brief
+  - LLMIncidentBriefAgent: ACTIVE · operator-facing NOC handoff brief
       artifact: operator_brief
-      guardrail: cited evidence refs are validated; cannot change verdict or plan
+      guardrail: cited evidence and SOP IDs are validated; cannot change verdict
 
 --- SOTA ALIGNMENT CARD ---
   readiness=1.000
   - TAMO-style multimodal perception: PRESENT · TimeAlignedObservationProfile + DiagnosticToolAudit + LLMObservationFusion + TACG/Profile-EWAC
-      evidence: modalities=alarm,kpi,log; nodes=4; tacg=yes; llm_interpretation=fallback; diagnostic_tools=root_localizer,fault_classifier,sop_matcher,propagation_checker; tool_candidates=4
+      evidence: modalities=alarm,kpi,log; nodes=4; tacg=yes; llm_interpretation=yes; diagnostic_tools=root_localizer,sop_matcher,propagation_checker; tool_candidates=4
       caveat: Runtime profile is synthetic/adapter-derived; public RE2/RE3 multi-source validation remains future work.
   - mABC-style multi-agent consensus: PRESENT · EWAC-U + AgentChainAudit weighted votes + single-agent perturbation robustness audit
-      evidence: support=1.000; participation=1.000; votes=7; drop_stable=True; flip_stable=True; worst_support=0.780; llm_self_consistency=fallback; llm_counterfactual_audit=fallback
+      evidence: support=0.880; participation=1.000; votes=7; drop_stable=True; flip_stable=True; worst_support=0.660; llm_self_consistency=missing; llm_counterfactual_audit=yes
       caveat: Consensus advice is bounded by evidence/GVL gates, not blockchain finality.
-  - MAS-SLM telecom troubleshooting workflow: PRESENT · LLM/SOP planner + LLM risk review + HITL + sandbox executor + SFT/RFT exporter
-      evidence: plan=yes; flow=yes; execution=executed; validation=yes; llm_risk_review=fallback; pre_action_counterfactual_audit=fallback
-      caveat: Executor is sandboxed in the prototype; live OSS/NMS tools are not invoked.
-  - Flow-of-Action SOP constraint: PRESENT · ProcedureFlow preconditions + rollback/HITL + SOP-DRAFT fallback
-      evidence: sop=SOP-CORE-03; executable=True; precondition_coverage=1.000; provisional=False
-      caveat: SOP-DRAFT is intentionally non-executable until engineer approval.
+  - Telecom diagnostic copilot workflow: PRESENT · grounded diagnosis + active telemetry + operator handoff brief
+      evidence: triage_status=conclusive_triage; operator_brief=yes; telemetry_requests=3; counterfactual_audit=yes
+      caveat: The copilot ends at human handoff and exposes no network-change interface.
+  - SOP-grounded human recommendation: PRESENT · approved-SOP hybrid retrieval with bounded ID-only reranking
+      evidence: sop_ids=SOP-CORE-03; network_action_interface=absent
+      caveat: The NOC decides whether and how to apply any recommendation.
+
+--- OPERATOR HANDOFF BRIEF (grounded) ---
+  {
+    "status": "conclusive_triage",
+    "diagnosis": "Primary root cause is a NameServiceError on CORE-DNS1 leading to high DNS latency and error rate, causing downstream service discovery impacts on SVC-DATA.",
+    "confidence": 0.7447,
+    "evidence_refs": [
+      "ev-824d525d",
+      "ev-451d7bd0"
+    ],
+    "missing_data": [
+      "DNS resolver logs from SVC-DATA showing failed queries to CORE-DNS1",
+      "Environment warning logs from TR-LINK-A and TR-HUB1 to assess relevance",
+      "Service discovery failure evidence from SVC-DATA to confirm downstream impact"
+    ],
+    "recommended_next_steps": [
+      "Verify DNS server health and reachability",
+      "Fail over to secondary DNS resolver",
+      "Flush stale DNS caches on affected NFs",
+      "Restore primary DNS and confirm FQDN resolution"
+    ],
+    "recommended_sop_ids": [
+      "SOP-CORE-03"
+    ]
+  }
 ========================================================================

@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -110,3 +111,25 @@ def test_case_study_fixture_round_trips_as_json(tmp_path):
 
     summary = validate_public_case_study(json.loads(path.read_text()))
     assert summary["resolution_confirmed"] is True
+
+
+def test_public_real_incident_artifact_validates():
+    path = Path("artifacts/telco-case-study.rogers-2022.json")
+    summary = validate_public_case_study(json.loads(path.read_text()))
+
+    assert summary["case_study_id"] == "TELCO-CS-ROGERS-2022-07-08"
+    assert summary["case_kind"] == "public_real_incident"
+    assert summary["evaluation_mode"] == "retrospective_public_evidence"
+    assert summary["source_count"] >= 1
+    assert summary["accepted"] is False
+    assert summary["resolution_confirmed"] is True
+    assert summary["public_redaction_passed"] is True
+
+
+def test_public_real_incident_rejects_unknown_source_ref():
+    path = Path("artifacts/telco-case-study.rogers-2022.json")
+    payload = json.loads(path.read_text())
+    payload["timeline"][0]["source_refs"] = ["SRC-MISSING"]
+
+    with pytest.raises(CaseStudyValidationError, match="unknown source ref"):
+        validate_public_case_study(payload)

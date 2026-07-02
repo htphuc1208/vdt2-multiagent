@@ -1,0 +1,102 @@
+{
+  "source_artifact": "/home/phucht/project/vdt2/artifacts/rcaeval-test-results.json",
+  "dataset_sha256": "43ae7f20373cf962d3e5756b20178caeaf8791f41a1b0b5b10ced9826877b4d2",
+  "analysis": {
+    "target": "root",
+    "bins": 10,
+    "metrics": {
+      "telco_marco": {
+        "n": 468,
+        "ece": 0.1515,
+        "mce": 0.2944,
+        "brier": 0.1657,
+        "mean_confidence": 0.7049,
+        "accuracy": 0.5534,
+        "overconfidence": 0.1515,
+        "constant_confidence": false,
+        "reliability": [
+          {
+            "bin_lo": 0.0,
+            "bin_hi": 0.1,
+            "count": 0,
+            "mean_confidence": null,
+            "accuracy": null,
+            "gap": null
+          },
+          {
+            "bin_lo": 0.1,
+            "bin_hi": 0.2,
+            "count": 0,
+            "mean_confidence": null,
+            "accuracy": null,
+            "gap": null
+          },
+          {
+            "bin_lo": 0.2,
+            "bin_hi": 0.3,
+            "count": 36,
+            "mean_confidence": 0.262,
+            "accuracy": 0.0,
+            "gap": 0.262
+          },
+          {
+            "bin_lo": 0.3,
+            "bin_hi": 0.4,
+            "count": 55,
+            "mean_confidence": 0.3541,
+            "accuracy": 0.1455,
+            "gap": 0.2087
+          },
+          {
+            "bin_lo": 0.4,
+            "bin_hi": 0.5,
+            "count": 60,
+            "mean_confidence": 0.4444,
+            "accuracy": 0.15,
+            "gap": 0.2944
+          },
+          {
+            "bin_lo": 0.5,
+            "bin_hi": 0.6,
+            "count": 15,
+            "mean_confidence": 0.5393,
+            "accuracy": 0.2667,
+            "gap": 0.2727
+          },
+          {
+            "bin_lo": 0.6,
+            "bin_hi": 0.7,
+            "count": 10,
+            "mean_confidence": 0.6393,
+            "accuracy": 0.5,
+            "gap": 0.1393
+          },
+          {
+            "bin_lo": 0.7,
+            "bin_hi": 0.8,
+            "count": 26,
+            "mean_confidence": 0.7611,
+            "accuracy": 0.5,
+            "gap": 0.2611
+          },
+          {
+            "bin_lo": 0.8,
+            "bin_hi": 0.9,
+            "count": 131,
+            "mean_confidence": 0.8571,
+            "accuracy": 0.7786,
+            "gap": 0.0784
+          },
+          {
+            "bin_lo": 0.9,
+            "bin_hi": 1.0,
+            "count": 135,
+            "mean_confidence": 0.9466,
+            "accuracy": 0.8741,
+            "gap": 0.0725
+          }
+        ]
+      }
+    }
+  }
+}

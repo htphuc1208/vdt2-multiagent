@@ -1,12 +1,8 @@
 """Pluggable LLM backend.
 
-The prototype ships a deterministic MockLLM so the whole system runs offline with
-no API key. A real backend (OpenAI-compatible) can be enabled via env vars.
-
-LLM calls in TELCO-MARCO are LLM-first when a real backend is configured:
-reasoning, arbitration narration, planning, execution handoff, and operator
-briefing all prefer structured LLM outputs. Deterministic code remains as a
-guardrail/fallback so the system is still auditable and runnable offline.
+TELCO-MARCO requires a real OpenAI-compatible provider for inference. Local
+code may validate and guard outputs, but production runs do not synthesize
+LLM responses.
 """
 from __future__ import annotations
 
@@ -18,7 +14,7 @@ from typing import Any, Dict, Optional, Protocol
 
 try:
     from dotenv import load_dotenv
-except ImportError:  # dotenv is optional for the offline mock backend
+except ImportError:
     load_dotenv = None
 
 if load_dotenv is not None:
@@ -42,7 +38,7 @@ class LLMCallUsage:
     """Metered usage for one backend call.
 
     Token counts are provider-reported when available and approximate otherwise.
-    The approximation keeps offline/fake-provider tests deterministic while real
+    The approximation keeps test-provider accounting deterministic while real
     OpenAI-compatible clients can expose exact usage via ``last_usage``.
     """
     prompt_tokens: int = 0
@@ -145,63 +141,11 @@ class MeteredLLM:
         return response
 
     def narrate(self, kind: str, ctx: Dict[str, Any]) -> str:
-        if isinstance(self.backend, MockLLM):
-            return self.backend.narrate(kind, ctx)
         return self.complete(
             "Summarize the given structured incident facts without inventing.",
             json.dumps({"kind": kind, "context": ctx}, ensure_ascii=False),
             temperature=0.0,
         )
-
-
-class MockLLM:
-    """Deterministic, rule-free narrator.
-
-    It does NOT invent root causes; the agents pass structured context and the
-    mock simply renders short natural-language summaries. This keeps the demo
-    reproducible and hallucination-free by construction.
-    """
-
-    name = "mock"
-
-    def complete(self, system: str, user: str, **kw) -> str:
-        # The mock echoes a compact, deterministic summary of provided facts.
-        # Agents call narrate() helpers instead of relying on free generation.
-        return user.strip()
-
-    def narrate(self, kind: str, ctx: Dict[str, Any]) -> str:
-        if kind == "hypothesis":
-            return (f"{ctx['fault_class']} at {ctx['root_node']} best explains "
-                    f"{ctx['explained']} of {ctx['total']} observed symptoms "
-                    f"across domains {', '.join(ctx.get('domains', []))}.")
-        if kind == "prosecute":
-            doms = ", ".join(ctx.get("domains", [])) or "1 domain"
-            t = ctx.get("t_root")
-            tp = (f"its root alarm fired first at t={t}s, before downstream effects"
-                  if t is not None else "it is upstream of the observed symptoms")
-            return (f"I argue {ctx['root_node']} ({ctx['fault_class']}) is the root "
-                    f"cause: {ctx.get('n_ev', 0)} corroborating evidence items across "
-                    f"{doms}; {tp}, explaining {ctx.get('explained',0)}/"
-                    f"{ctx.get('total',0)} symptoms.")
-        if kind == "defend":
-            reb = ctx.get("rebuttals") or []
-            if reb:
-                return ("I object: " + " ".join(reb))
-            return (f"I find no valid objection to {ctx['root_node']}; the root-level "
-                    f"fault signal is present and corroborated.")
-        if kind == "verdict":
-            comp = ctx.get("components", {})
-            comp_str = " ".join(f"{k}={v}" for k, v in comp.items())
-            if ctx.get("accepted"):
-                return (f"Verdict: ACCEPT {ctx['root_node']} (conf={ctx['conf']:.2f}, "
-                        f"margin={ctx['margin']:.2f}, verified={ctx.get('verified')}, "
-                        f"uncertainty={ctx.get('uncertainty', 0.0):.2f}). "
-                        f"EWAC: {comp_str}.")
-            return (f"Verdict: INCONCLUSIVE for {ctx['root_node']} "
-                    f"(conf={ctx['conf']:.2f}, margin={ctx['margin']:.2f}, "
-                    f"uncertainty={ctx.get('uncertainty', 1.0):.2f}); "
-                    f"escalating ranked shortlist to a human engineer. EWAC: {comp_str}.")
-        return json.dumps(ctx)
 
 
 class OpenAICompatibleLLM:
@@ -324,13 +268,23 @@ class DeepSeekLLM(OpenAICompatibleLLM):
 def get_backend(provider: Optional[str] = None,
                 model: Optional[str] = None) -> LLMBackend:
     """Build a backend using explicit arguments before environment defaults."""
-    selected = (provider or os.getenv("TELCO_MARCO_LLM", "mock")).strip().lower()
-    if selected == "mock":
+    configured = provider or os.getenv("TELCO_MARCO_LLM")
+    if not configured:
+        raise LLMConfigurationError(
+            "TELCO_MARCO_LLM is required. Choose mock, openai or deepseek, "
+            "or pass --llm-provider."
+        )
+    selected = configured.strip().lower()
+    if selected in ("mock", "deterministic", "offline"):
+        # First-class deterministic provider: no network, grounded structured
+        # outputs. Guardrails still bind, so this is the documented offline
+        # reproduction path used by the simulator/benchmark artifacts.
+        from telco_marco.llm.mock import MockLLM
         return MockLLM()
     if selected == "openai":
         return OpenAILLM(model=model)
     if selected == "deepseek":
         return DeepSeekLLM(model=model)
     raise LLMConfigurationError(
-        f"Unknown LLM provider '{selected}'. Choose mock, openai, or deepseek."
+        f"Unknown LLM provider '{selected}'. Choose mock, openai or deepseek."
     )

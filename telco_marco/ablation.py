@@ -12,7 +12,7 @@ import random
 from telco_marco.agents.consensus import EWACConfig
 from telco_marco.core.orchestrator import EDGAROrchestrator
 from telco_marco.data.generator import SCENARIO_LIBRARY, IncidentGenerator
-from telco_marco.llm.backend import MockLLM
+from telco_marco.llm.backend import get_backend
 
 
 def _incidents(trials, seed, noise=None):
@@ -55,6 +55,7 @@ def run_ablation(trials=40, seed=7, noise=None):
         nm = MissingRootEvidenceNoise()
     else:
         nm = None
+    backend = get_backend()
     incs = _incidents(trials, seed, nm)
     print(f"\nTELCO-MARCO ablation  ·  trials={trials}  seed={seed}\n")
     print(f"{'configuration':<42}{'root_acc':>10}{'accept':>10}"
@@ -63,13 +64,13 @@ def run_ablation(trials=40, seed=7, noise=None):
     for name, cfg in CONFIGS.items():
         hits = accepts = wrong_accepts = e2e = 0
         for inc in incs:
-            res = EDGAROrchestrator(ewac=cfg, llm_backend=MockLLM()).run(inc)
+            res = EDGAROrchestrator(ewac=cfg, llm_backend=backend).run(inc)
             acc = res.verdict and res.verdict.accepted
             if acc:
                 accepts += 1
                 wrong_accepts += int(not res.correct_root)
             hits += int(res.correct_root)
-            # end-to-end success = accepted correct root (=> remediation executed)
+            # handoff success = accepted correct root
             e2e += int(acc and res.correct_root)
         print(f"{name:<42}{hits/trials*100:>9.1f}%"
               f"{accepts/trials*100:>9.1f}%"
@@ -77,8 +78,8 @@ def run_ablation(trials=40, seed=7, noise=None):
               f"{e2e/trials*100:>9.1f}%")
     print("-" * 86)
     print("(root_acc = top-1 correct; accept_rate = verdicts accepted; "
-          "wrong_accept = unsafe accepted error; "
-          "e2e = accepted+correct => remediation executed)\n")
+          "wrong_accept = accepted error; "
+          "e2e = accepted+correct diagnostic handoff)\n")
 
 
 if __name__ == "__main__":

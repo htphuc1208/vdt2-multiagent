@@ -8,20 +8,20 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from telco_marco.core.schemas import (ActionPlan, AgentChainAudit, Argument,
+from telco_marco.core.schemas import (AgentChainAudit, Argument,
                                       ConsensusRobustnessAudit,
                                       DiagnosticToolAudit,
-                                      Evidence, ExecutionTrace, Hypothesis,
+                                      Evidence, Hypothesis,
                                       InformationRequest, LLMArbitrationAdvice,
+                                      KnowledgeRetrievalAudit,
                                       LLMCounterfactualAudit,
                                       LLMObservationInterpretation,
-                                      LLMRiskReview,
                                       LLMSelfConsistencyVote,
                                       LLMUsageAudit,
-                                      ProcedureFlow, RootCauseSet,
+                                      RootCauseSet,
                                       SOTAAlignmentCard,
                                       TimeAlignedObservationProfile,
-                                      ValidationResult, Verdict)
+                                      Verdict)
 from telco_marco.core.tacg import TACG
 
 
@@ -51,14 +51,13 @@ class Blackboard:
     sota_alignment_card: Optional[SOTAAlignmentCard] = None
     observation_profile: Optional[TimeAlignedObservationProfile] = None
     diagnostic_tool_audit: Optional[DiagnosticToolAudit] = None
+    knowledge_retrieval_audits: List[KnowledgeRetrievalAudit] = field(default_factory=list)
     root_cause_set: Optional[RootCauseSet] = None
-    plan: Optional[ActionPlan] = None
-    procedure_flow: Optional[ProcedureFlow] = None
-    execution_trace: Optional[ExecutionTrace] = None
-    llm_risk_review: Optional[LLMRiskReview] = None
-    validation: Optional[ValidationResult] = None
     debate_transcript: Optional[str] = None
     operator_brief: Optional[str] = None
+    triage_status: str = "inconclusive"
+    triage_details: Dict[str, Any] = field(default_factory=dict)
+    sop_recommendations: List[Dict[str, Any]] = field(default_factory=list)
     information_requests: List[InformationRequest] = field(default_factory=list)
     trace: List[TraceEvent] = field(default_factory=list)
     iteration: int = 0

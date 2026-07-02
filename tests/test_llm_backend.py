@@ -6,12 +6,9 @@ import pytest
 from telco_marco.llm.backend import (
     DeepSeekLLM,
     LLMConfigurationError,
-    MockLLM,
     OpenAILLM,
     get_backend,
 )
-from telco_marco.data.generator import build_scenario
-from telco_marco.llm.rca_baseline import predict_direct_llm
 
 
 def _install_fake_openai(monkeypatch):
@@ -36,9 +33,10 @@ def _install_fake_openai(monkeypatch):
     return clients, calls
 
 
-def test_llm_provider_defaults_to_mock(monkeypatch):
+def test_llm_provider_is_required(monkeypatch):
     monkeypatch.delenv("TELCO_MARCO_LLM", raising=False)
-    assert isinstance(get_backend(), MockLLM)
+    with pytest.raises(LLMConfigurationError, match="TELCO_MARCO_LLM is required"):
+        get_backend()
 
 
 def test_openai_backend_uses_key_and_explicit_model(monkeypatch):
@@ -118,30 +116,3 @@ def test_unknown_llm_provider_is_rejected(monkeypatch):
     monkeypatch.setenv("TELCO_MARCO_LLM", "not-a-provider")
     with pytest.raises(LLMConfigurationError, match="Unknown LLM provider"):
         get_backend()
-
-
-def test_direct_llm_baseline_accepts_only_grounded_structured_output():
-    inc = build_scenario(8, seed=42)
-
-    class ValidBackend:
-        def complete(self, system, user, **kwargs):
-            return (
-                '{"root_node":"CORE-DNS1",'
-                '"fault_class":"dns_resolution_failure","confidence":0.9,'
-                '"evidence_refs":["A0","L0"],"reason":"grounded"}'
-            )
-
-    pred = predict_direct_llm(inc, ValidBackend())
-    assert pred.root_node == "CORE-DNS1"
-    assert not pred.abstained
-
-    class HallucinatingBackend:
-        def complete(self, system, user, **kwargs):
-            return (
-                '{"root_node":"GHOST","fault_class":"x","confidence":1.0,'
-                '"evidence_refs":["FAKE1","FAKE2"],"reason":"invented"}'
-            )
-
-    rejected = predict_direct_llm(inc, HallucinatingBackend())
-    assert rejected.abstained
-    assert rejected.confidence == 0.0

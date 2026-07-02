@@ -1,6 +1,6 @@
 """Runtime SOTA-facing alignment audit.
 
-This card does not change RCA or remediation decisions. It makes the research
+This card does not change RCA or handoff decisions. It makes the research
 claim auditable by checking whether a given EDGAR run actually produced the
 artifacts that correspond to TAMO, mABC, MAS-SLM and Flow-of-Action directions.
 """
@@ -35,7 +35,7 @@ def build_sota_alignment_card(bb: Blackboard) -> SOTAAlignmentCard:
                 f"modalities={','.join(profile.modality_set)}" if profile else "no observation profile",
                 f"nodes={len(profile.nodes)}" if profile else "nodes=0",
                 f"tacg={'yes' if bb.tacg else 'no'}",
-                f"llm_interpretation={'yes' if llm_interp else 'fallback'}",
+                f"llm_interpretation={'yes' if llm_interp else 'missing'}",
                 (
                     f"diagnostic_tools={','.join(diagnostic_tools.tool_names)}"
                     if diagnostic_tools else "diagnostic_tools=missing"
@@ -81,58 +81,54 @@ def build_sota_alignment_card(bb: Blackboard) -> SOTAAlignmentCard:
                 ),
                 (
                     "llm_self_consistency=yes"
-                    if bb.llm_self_consistency else "llm_self_consistency=fallback"
+                    if bb.llm_self_consistency else "llm_self_consistency=missing"
                 ),
                 (
                     "llm_counterfactual_audit=yes"
                     if bb.llm_counterfactual_audit
-                    else "llm_counterfactual_audit=fallback"
+                    else "llm_counterfactual_audit=missing"
                 ),
             ],
             caveat="Consensus advice is bounded by evidence/GVL gates, not blockchain finality.",
         )
     )
 
-    mas_ready = bool(bb.plan and bb.procedure_flow and bb.execution_trace)
-    mas_status = "present" if mas_ready else "partial" if bb.plan else "missing"
+    handoff_ready = bool(bb.operator_brief and bb.triage_status)
+    handoff_status = "present" if handoff_ready else "missing"
     items.append(
         SOTAAlignmentItem(
-            direction="MAS-SLM telecom troubleshooting workflow",
-            status=mas_status,
-            mechanism="LLM/SOP planner + LLM risk review + HITL + sandbox executor + SFT/RFT exporter",
+            direction="Telecom diagnostic copilot workflow",
+            status=handoff_status,
+            mechanism="grounded diagnosis + active telemetry + operator handoff brief",
             evidence=[
-                f"plan={'yes' if bb.plan else 'no'}",
-                f"flow={'yes' if bb.procedure_flow else 'no'}",
-                f"execution={bb.execution_trace.status if bb.execution_trace else 'missing'}",
-                f"validation={'yes' if bb.validation else 'no'}",
-                f"llm_risk_review={'yes' if bb.llm_risk_review else 'fallback'}",
+                f"triage_status={bb.triage_status}",
+                f"operator_brief={'yes' if bb.operator_brief else 'no'}",
+                f"telemetry_requests={len(bb.information_requests)}",
                 (
-                    "pre_action_counterfactual_audit=yes"
+                    "counterfactual_audit=yes"
                     if bb.llm_counterfactual_audit
-                    else "pre_action_counterfactual_audit=fallback"
+                    else "counterfactual_audit=missing"
                 ),
             ],
-            caveat="Executor is sandboxed in the prototype; live OSS/NMS tools are not invoked.",
+            caveat="The copilot ends at human handoff and exposes no network-change interface.",
         )
     )
 
-    flow = bb.procedure_flow
-    flow_status = (
-        "present" if flow and (flow.executable or (bb.plan and bb.plan.provisional))
-        else "partial" if flow else "missing"
+    sop_status = "present" if bb.sop_recommendations else (
+        "partial" if bb.triage_status == "inconclusive" else "missing"
     )
     items.append(
         SOTAAlignmentItem(
-            direction="Flow-of-Action SOP constraint",
-            status=flow_status,
-            mechanism="ProcedureFlow preconditions + rollback/HITL + SOP-DRAFT fallback",
+            direction="SOP-grounded human recommendation",
+            status=sop_status,
+            mechanism="approved-SOP hybrid retrieval with bounded ID-only reranking",
             evidence=[
-                f"sop={flow.sop_ref if flow else 'n/a'}",
-                f"executable={flow.executable if flow else False}",
-                f"precondition_coverage={flow.precondition_coverage:.3f}" if flow else "precondition_coverage=0.000",
-                f"provisional={bb.plan.provisional if bb.plan else False}",
+                "sop_ids=" + ",".join(
+                    item["sop_id"] for item in bb.sop_recommendations
+                ) if bb.sop_recommendations else "sop_ids=none",
+                "network_action_interface=absent",
             ],
-            caveat="SOP-DRAFT is intentionally non-executable until engineer approval.",
+            caveat="The NOC decides whether and how to apply any recommendation.",
         )
     )
 

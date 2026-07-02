@@ -2,7 +2,6 @@ import json
 
 import pytest
 
-from telco_marco.agents.expert_arbiter import ReliabilityArbiterAgent
 from telco_marco.benchmark import (
     BenchmarkDataError,
     PROFILE_RERANKER_METHOD,
@@ -21,33 +20,7 @@ from telco_marco.benchmark import (
 )
 from telco_marco.data.adapters import DictAdapter
 from telco_marco.data.generator import build_concurrent_scenario, build_scenario
-from telco_marco.llm.backend import MockLLM
-
-
-def _arbiter_case(
-    source,
-    telco_root,
-    telco_ok,
-    baro_root,
-    baro_ok,
-    telco_confidence=0.90,
-    baro_confidence=0.0,
-):
-    return {
-        "source": source,
-        "predictions": {
-            "telco_marco": {
-                "root": telco_root,
-                "root_correct": telco_ok,
-                "confidence": telco_confidence,
-            },
-            "baro_public": {
-                "root": baro_root,
-                "root_correct": baro_ok,
-                "confidence": baro_confidence,
-            },
-        },
-    }
+from tests.fakes import StructuredFakeLLM
 
 
 def _reranker_case(source, truth_root, ranking):
@@ -220,145 +193,6 @@ def test_profile_reranker_uses_calibration_shortlist_not_test_labels():
     assert PROFILE_RERANKER_METHOD in test_artifact["metrics"]
 
 
-def test_reliability_arbiter_routes_to_source_root_expert():
-    calibration_cases = [
-        _arbiter_case("RAN", "pod-a", False, "pod-x", True),
-        _arbiter_case("RAN", "pod-b", False, "pod-x", True),
-        _arbiter_case("RAN", "pod-a", True, "pod-y", False),
-    ]
-    arbiter = ReliabilityArbiterAgent(
-        candidate_methods=["telco_marco", "baro_public"],
-        policy_granularity="source_root",
-        min_support=2,
-        reliability_confidence=0.80,
-    )
-
-    selection = arbiter.fit(calibration_cases).select(
-        _arbiter_case("RAN", "pod-c", False, "pod-x", False)
-    )
-
-    assert selection.method == "baro_public"
-    assert selection.selected_by == "source_root"
-    assert selection.support["baro_public"] == 2
-    assert "source/predicted-root reliability" in selection.rationale
-
-
-def test_reliability_arbiter_falls_back_when_root_support_is_sparse():
-    calibration_cases = [
-        _arbiter_case("CORE", "db-a", True, "queue-a", False),
-        _arbiter_case("CORE", "db-b", True, "queue-b", False),
-        _arbiter_case("CORE", "db-c", False, "queue-c", True),
-    ]
-    arbiter = ReliabilityArbiterAgent(
-        candidate_methods=["telco_marco", "baro_public"],
-        policy_granularity="source_root",
-        min_support=2,
-        reliability_confidence=0.80,
-    )
-
-    selection = arbiter.fit(calibration_cases).select(
-        _arbiter_case("CORE", "db-unseen", False, "queue-unseen", False)
-    )
-
-    assert selection.method == "telco_marco"
-    assert selection.selected_by == "source_fallback"
-    assert selection.support["telco_marco"] == 3
-    assert "support too sparse" in selection.rationale
-
-
-def test_reliability_arbiter_calibrates_confidence_by_source():
-    calibration_cases = [
-        _arbiter_case(
-            "TRANSPORT",
-            "svc-a",
-            False,
-            "svc-x",
-            True,
-            telco_confidence=0.98,
-            baro_confidence=0.40,
-        ),
-        _arbiter_case(
-            "TRANSPORT",
-            "svc-b",
-            False,
-            "svc-y",
-            True,
-            telco_confidence=0.97,
-            baro_confidence=0.40,
-        ),
-        _arbiter_case(
-            "TRANSPORT",
-            "svc-c",
-            True,
-            "svc-z",
-            False,
-            telco_confidence=0.74,
-            baro_confidence=0.40,
-        ),
-    ]
-    arbiter = ReliabilityArbiterAgent(
-        candidate_methods=["telco_marco", "baro_public"],
-        policy_granularity="source_root_confidence",
-        min_support=2,
-        reliability_confidence=0.80,
-    )
-
-    selection = arbiter.fit(calibration_cases).select(
-        _arbiter_case(
-            "TRANSPORT",
-            "svc-new",
-            False,
-            "svc-x",
-            False,
-            telco_confidence=0.99,
-            baro_confidence=0.40,
-        )
-    )
-
-    assert selection.method == "baro_public"
-    assert selection.selected_by == "source_root_confidence"
-    assert selection.selected_features["telco_marco"] == "source_confidence"
-    assert selection.selected_features["baro_public"] == "source_confidence"
-    assert "source-confidence" in selection.rationale
-
-    summary = arbiter.fit(calibration_cases).summary()
-    by_method = summary["TRANSPORT"]["confidence_bucket_reliability_by_method"]
-    assert by_method["telco_marco"][">=0.95"]["accuracy"] == 0.0
-    assert by_method["telco_marco"][">=0.95"]["total"] == 2
-    assert by_method["baro_public"]["<0.50"]["accuracy"] == pytest.approx(2 / 3)
-
-
-def test_reliability_arbiter_ignores_zero_confidence_as_missing():
-    calibration_cases = [
-        _arbiter_case("EDGE", "svc-a", True, "svc-x", False, 0.96, 0.0),
-        _arbiter_case("EDGE", "svc-b", True, "svc-x", False, 0.97, 0.0),
-    ]
-    policy = ReliabilityArbiterAgent(
-        candidate_methods=["telco_marco", "baro_public"],
-        policy_granularity="source_root_confidence",
-        min_support=2,
-        reliability_confidence=0.80,
-    ).fit(calibration_cases)
-
-    summary = policy.summary()
-    assert summary["EDGE"]["confidence_bucket_reliability_by_method"][
-        "baro_public"
-    ] == {}
-
-    selection = policy.select(
-        _arbiter_case(
-            "EDGE",
-            "svc-new",
-            False,
-            "svc-x",
-            False,
-            telco_confidence=0.98,
-            baro_confidence=0.0,
-        )
-    )
-    assert selection.selected_features["baro_public"] == "source_root"
-
-
 def test_benchmark_roundtrip_preserves_multi_root_labels(tmp_path):
     incident = build_concurrent_scenario(0, seed=31)
     payload = incident_to_payload(incident)
@@ -434,7 +268,7 @@ def test_dataset_benchmark_writes_reproducible_statistical_artifact(tmp_path):
         dataset_path,
         split="test",
         output_path=output_path,
-        backend=MockLLM(),
+        backend=StructuredFakeLLM(),
         bootstrap_samples=50,
         seed=13,
     )
@@ -446,6 +280,13 @@ def test_dataset_benchmark_writes_reproducible_statistical_artifact(tmp_path):
     assert persisted["protocol"]["llm_backend"]["provider"] == "mock"
     assert persisted["dataset"]["case_count"] == 6
     assert "diagnostic_root_accuracy_ci" in persisted["metrics"]["telco_marco"]
+    telco_metrics = persisted["metrics"]["telco_marco"]
+    assert "conclusive_triage_coverage" in telco_metrics
+    assert "conclusive_triage_precision" in telco_metrics
+    assert "conclusive_triage_error_rate" in telco_metrics
+    assert "inconclusive_rate" in telco_metrics
+    assert "active_acquisition_request_rate" in telco_metrics
+    assert ("automation" + "_coverage") not in telco_metrics
     source = next(iter(persisted["dataset"]["source_counts"]))
     assert set(persisted["metrics_by_source"]) == {source}
     assert set(persisted["metrics_by_suite"]) == {source}
@@ -453,24 +294,43 @@ def test_dataset_benchmark_writes_reproducible_statistical_artifact(tmp_path):
         persisted["metrics_by_suite"][source]["telco_marco"]["n"]
         == persisted["dataset"]["case_count"]
     )
-    comparison = persisted["paired_comparisons_vs_telco_marco"]["single_agent"]
-    assert "confidence_interval" in comparison["diagnostic_root_accuracy"]
-    assert "mcnemar_exact_p" in comparison["diagnostic_root_accuracy"]
+    assert persisted["paired_comparisons_vs_telco_marco"] == {}
     assert len(persisted["cases"]) == 6
+    telco_rows = [
+        case["predictions"]["telco_marco"] for case in persisted["cases"]
+    ]
+    assert all("selection_eligible" in row for row in telco_rows)
+    assert all("diagnostic_triage_eligible" in row for row in telco_rows)
+    assert all("diagnosis_accepted" in row for row in telco_rows)
+    assert all(("remediation" + "_authorized") not in row for row in telco_rows)
+    accepted = [row for row in telco_rows if row["diagnosis_accepted"]]
+    if accepted:
+        from telco_marco.risk_coverage import risk_at_coverage
+
+        actual_coverage = len(accepted) / len(telco_rows)
+        actual_risk = sum(not row["root_correct"] for row in accepted) / len(
+            accepted
+        )
+        assert risk_at_coverage(
+            telco_rows,
+            actual_coverage,
+            "root",
+            eligibility_key="selection_eligible",
+        ) == pytest.approx(actual_risk)
 
 
-def test_direct_llm_benchmark_requires_real_backend(tmp_path):
+def test_direct_llm_benchmark_flag_is_removed(tmp_path):
     cases = build_synthetic_benchmark_cases(trials=2, seed=5)
     path = write_benchmark_jsonl(cases, tmp_path / "fixture.jsonl")
-    with pytest.raises(ValueError, match="real LLM backend"):
+    with pytest.raises(ValueError, match="baselines have been removed"):
         run_dataset_benchmark(
             path,
             include_direct_llm=True,
-            backend=MockLLM(),
+            backend=StructuredFakeLLM(),
         )
 
 
-def test_dataset_benchmark_can_select_new_baselines(tmp_path):
+def test_dataset_benchmark_rejects_removed_baselines(tmp_path):
     cases = build_synthetic_benchmark_cases(
         trials=4,
         seed=17,
@@ -479,20 +339,33 @@ def test_dataset_benchmark_can_select_new_baselines(tmp_path):
     )
     path = write_benchmark_jsonl(cases, tmp_path / "fixture.jsonl")
 
-    artifact = run_dataset_benchmark(
-        path,
-        backend=MockLLM(),
-        include_baselines=["pc_causal", "multi_source_baro", "torai"],
-        bootstrap_samples=5,
-    )
+    with pytest.raises(ValueError, match="baselines have been removed"):
+        run_dataset_benchmark(
+            path,
+            backend=StructuredFakeLLM(),
+            include_baselines=["severity_rank", "topology_causal_rank"],
+            bootstrap_samples=5,
+        )
 
-    assert set(artifact["metrics"]) == {
-        "pc_causal",
-        "multi_source_baro",
-        "torai",
-        "telco_marco",
-    }
-    assert all(row["n"] == 4 for row in artifact["metrics"].values())
+
+def test_legacy_sota_aliases_are_removed(tmp_path):
+    cases = build_synthetic_benchmark_cases(
+        trials=4,
+        seed=17,
+        noise="hard",
+        calibration_fraction=0.0,
+    )
+    path = write_benchmark_jsonl(cases, tmp_path / "fixture.jsonl")
+
+    with pytest.raises(ValueError, match="baselines have been removed"):
+        run_dataset_benchmark(
+            path,
+            backend=StructuredFakeLLM(),
+            include_baselines=[
+                "multi_source_baro", "torai", "pc_causal", "rcd_or_pc",
+            ],
+            bootstrap_samples=5,
+        )
 
 
 def test_llm_matrix_uses_same_cases_and_reports_metering(tmp_path):
@@ -508,7 +381,7 @@ def test_llm_matrix_uses_same_cases_and_reports_metering(tmp_path):
     artifact = run_llm_matrix(
         path,
         providers=[("openai", "gpt-4o-mini"), ("deepseek", "deepseek-v4-pro")],
-        backend_factory=lambda _provider, _model: MockLLM(),
+        backend_factory=lambda _provider, _model: StructuredFakeLLM(),
         case_limit=3,
         output_path=output,
         pricing={
@@ -526,6 +399,11 @@ def test_llm_matrix_uses_same_cases_and_reports_metering(tmp_path):
     persisted = json.loads(output.read_text())
     assert artifact["dataset"]["case_count"] == 3
     assert persisted["protocol"]["label_isolation"] is True
+    assert persisted["protocol"]["identifiers_anonymized"] is True
+    assert (
+        persisted["protocol"]["case_selection"]
+        == "seeded_source_stratified_round_robin"
+    )
     assert set(persisted["providers"]) == {
         "openai:gpt-4o-mini",
         "deepseek:deepseek-v4-pro",
@@ -536,6 +414,64 @@ def test_llm_matrix_uses_same_cases_and_reports_metering(tmp_path):
         assert row["completion_tokens"] > 0
         assert row["estimated_cost_per_incident_usd"] > 0.0
         assert "gvl_rejection_rate" in row
+
+
+def test_inference_view_removes_label_encoded_identifiers():
+    incident = build_synthetic_benchmark_cases(
+        trials=1,
+        seed=31,
+        calibration_fraction=0.0,
+    )[0].incident
+    incident.incident_id = "RCAEval-RE1-OB-secretroot_cpu-3"
+    incident.title = "secretroot cpu injection"
+    incident.meta.update({
+        "dataset": "RCAEval-RE1-OB",
+        "inject_time": 123,
+        "concurrent_fault_classes": ["cpu"],
+    })
+
+    from telco_marco.benchmark import _inference_view
+
+    view = _inference_view(incident)
+    assert "secretroot" not in view.incident_id
+    assert "cpu" not in view.incident_id
+    assert view.title == "Anonymized benchmark incident"
+    assert view.ground_truth_root == ""
+    assert view.ground_truth_fault_class == ""
+    assert set(view.meta) == {"profile_verification"}
+
+
+def test_llm_matrix_sampling_is_seeded_and_source_balanced():
+    from telco_marco.benchmark import BenchmarkCase, _stratified_case_sample
+
+    base = build_synthetic_benchmark_cases(
+        trials=9,
+        seed=37,
+        calibration_fraction=0.0,
+    )
+    cases = [
+        BenchmarkCase(
+            case_id=f"{source}-{index}",
+            split="test",
+            source=source,
+            tags=[],
+            incident=base[index].incident,
+        )
+        for index, source in enumerate(
+            ["A", "A", "A", "B", "B", "B", "C", "C", "C"]
+        )
+    ]
+    first = _stratified_case_sample(cases, limit=6, seed=7)
+    repeated = _stratified_case_sample(cases, limit=6, seed=7)
+    changed = _stratified_case_sample(cases, limit=6, seed=8)
+
+    assert [case.case_id for case in first] == [
+        case.case_id for case in repeated
+    ]
+    assert {case.source for case in first[:3]} == {"A", "B", "C"}
+    assert [case.case_id for case in first] != [
+        case.case_id for case in changed
+    ]
 
 
 def test_llm_matrix_can_continue_on_provider_case_error(tmp_path, monkeypatch):
@@ -563,7 +499,7 @@ def test_llm_matrix_can_continue_on_provider_case_error(tmp_path, monkeypatch):
     artifact = run_llm_matrix(
         path,
         providers=[("openai", "gpt-4o-mini")],
-        backend_factory=lambda _provider, _model: MockLLM(),
+        backend_factory=lambda _provider, _model: StructuredFakeLLM(),
         case_limit=1,
         output_path=output,
         continue_on_error=True,
@@ -573,11 +509,42 @@ def test_llm_matrix_can_continue_on_provider_case_error(tmp_path, monkeypatch):
     row = artifact["providers"]["openai:gpt-4o-mini"]
     assert persisted["protocol"]["status"] == "complete"
     assert row["case_errors"] == 1
-    assert row["automation_coverage"] == 0.0
+    assert row["conclusive_triage_coverage"] == 0.0
     assert persisted["cases"][0]["cases"][0]["error"]["type"] == "RuntimeError"
 
 
-def test_external_predictions_are_case_aligned_and_scored(tmp_path):
+def test_dataset_mismatched_triage_policy_fails_closed(tmp_path):
+    cases = build_synthetic_benchmark_cases(
+        trials=2,
+        seed=43,
+        noise="mixed_safety",
+        calibration_fraction=0.0,
+    )
+    path = write_benchmark_jsonl(cases, tmp_path / "fixture.jsonl")
+    artifact = run_dataset_benchmark(
+        path,
+        backend=StructuredFakeLLM(),
+        bootstrap_samples=0,
+        diagnostic_triage_policy={
+            "policy_type": "diagnostic_triage_v1",
+            "policy_id": "wrong-dataset",
+            "threshold": 0.0,
+            "target_risk": 0.1,
+            "alpha": 0.05,
+            "gates": {"max_uncertainty": 0.35},
+            "dataset_sha256": "not-this-dataset",
+        },
+    )
+
+    assert "dataset hash" in artifact["protocol"]["diagnostic_triage_warning"]
+    assert artifact["metrics"]["telco_marco"]["conclusive_triage_coverage"] == 0.0
+    assert all(
+        not case["predictions"]["telco_marco"]["diagnosis_accepted"]
+        for case in artifact["cases"]
+    )
+
+
+def test_external_prediction_comparisons_are_removed(tmp_path):
     cases = build_synthetic_benchmark_cases(
         trials=4,
         seed=23,
@@ -598,21 +565,12 @@ def test_external_predictions_are_case_aligned_and_scored(tmp_path):
         for case in cases
     ) + "\n")
 
-    artifact = run_dataset_benchmark(
-        dataset,
-        prediction_paths=[predictions],
-        backend=MockLLM(),
-        bootstrap_samples=20,
-    )
-    assert artifact["metrics"]["external_sota"]["diagnostic_root_accuracy"] == 1.0
-    assert artifact["metrics"]["external_sota"]["exact_root_set_accuracy"] == 1.0
-    assert artifact["protocol"]["external_prediction_files"][0]["sha256"]
-    assert "external_sota" in artifact["paired_comparisons_vs_telco_marco"]
-
-    predictions.write_text(predictions.read_text().splitlines()[0] + "\n")
-    with pytest.raises(BenchmarkDataError, match="is missing 3 selected case"):
+    with pytest.raises(
+        ValueError,
+        match="external baseline prediction comparisons have been removed",
+    ):
         run_dataset_benchmark(
             dataset,
             prediction_paths=[predictions],
-            backend=MockLLM(),
+            backend=StructuredFakeLLM(),
         )

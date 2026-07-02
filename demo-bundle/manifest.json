@@ -5,7 +5,6 @@
     "incident_report_html": "incident_report.html",
     "incident_report_text": "incident_report.txt",
     "method_card_markdown": "METHOD_CARD.md",
-    "planner_distill_jsonl": "planner_distill.jsonl",
     "scientific_paper_latex": "TELCO_MARCO_PAPER.tex",
     "sota_ablation_json": "sota_ablation.json",
     "sota_claims_markdown": "SOTA_CLAIMS.md",
@@ -33,9 +32,7 @@
   },
   "schema": "telco-marco-demo-bundle-v1",
   "summary": {
-    "distill_records": 3,
-    "llm_active_count": 1,
-    "llm_fallback_count": 9,
+    "llm_active_count": 9,
     "readiness_score": 1.0
   }
 }

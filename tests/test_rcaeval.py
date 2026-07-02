@@ -2,6 +2,8 @@ import csv
 import json
 from pathlib import Path
 
+import pytest
+
 from telco_marco.benchmark import (
     _inference_view,
     incident_to_payload,
@@ -30,7 +32,7 @@ from telco_marco.data.rcaeval import (
     load_rcaeval_dataset,
 )
 from telco_marco.benchmark import BenchmarkCase
-from telco_marco.llm.backend import MockLLM
+from tests.fakes import StructuredFakeLLM
 
 
 def _write_re1_ob_case(root):
@@ -408,7 +410,7 @@ def test_metric_only_profile_ranks_root_but_abstains_from_automation(tmp_path):
     )
 
     result = EDGAROrchestrator(
-        llm_backend=MockLLM(),
+        llm_backend=StructuredFakeLLM(),
         max_iterations=1,
     ).run(_inference_view(case.incident))
 
@@ -416,12 +418,12 @@ def test_metric_only_profile_ranks_root_but_abstains_from_automation(tmp_path):
     assert result.verdict.chosen_hypothesis_id is not None
     chosen = result.blackboard.hypotheses[result.verdict.chosen_hypothesis_id]
     assert chosen.root_node == "adservice"
-    assert chosen.fault_class == "cpu"
+    assert chosen.fault_class == "core_nf_overload"
     assert chosen.verification_details["profile_based"] is True
     assert result.verdict.accepted is False
     assert "independent alarm/log" in result.verdict.reason
-    assert result.blackboard.plan is None
-    assert result.blackboard.validation is None
+    assert not hasattr(result.blackboard, "plan")
+    assert not hasattr(result.blackboard, "validation")
 
 
 def test_causal_profile_seed_prefers_supported_upstream_root():
@@ -469,7 +471,7 @@ def test_causal_profile_seed_prefers_supported_upstream_root():
     )
 
 
-def test_rcaeval_jsonl_and_all_split_baro_predictions_are_case_aligned(tmp_path):
+def test_rcaeval_external_baro_comparison_is_removed(tmp_path):
     case = load_re1_ob_case(
         _write_re1_ob_case(tmp_path),
         normal_window=30,
@@ -499,16 +501,14 @@ def test_rcaeval_jsonl_and_all_split_baro_predictions_are_case_aligned(tmp_path)
     assert view.ground_truth_roots == []
     assert view.ground_truth_fault_class == ""
 
-    artifact = run_dataset_benchmark(
-        dataset_path,
-        split="test",
-        prediction_paths=[predictions],
-        backend=MockLLM(),
-        bootstrap_samples=5,
-    )
-
-    assert artifact["metrics"]["baro_public"]["diagnostic_root_accuracy"] == 1.0
-    assert artifact["metrics"]["telco_marco"]["diagnostic_root_accuracy"] == 1.0
-    assert artifact["metrics"]["telco_marco"]["automation_coverage"] == 0.0
-    assert artifact["protocol"]["external_prediction_files"][0]["sha256"]
-    assert artifact["dataset"]["source_counts"] == {"RCAEval-RE1-OB": 1}
+    with pytest.raises(
+        ValueError,
+        match="external baseline prediction comparisons have been removed",
+    ):
+        run_dataset_benchmark(
+            dataset_path,
+            split="test",
+            prediction_paths=[predictions],
+            backend=StructuredFakeLLM(),
+            bootstrap_samples=5,
+        )

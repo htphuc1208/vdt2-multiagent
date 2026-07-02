@@ -1,4 +1,4 @@
-"""Evaluation harness: TELCO-MARCO vs baselines over randomized incidents.
+"""Evaluation harness for TELCO-MARCO over randomized incidents.
 
 Metrics:
   - Top-1 root accuracy, fault-class accuracy
@@ -13,21 +13,20 @@ import time
 from math import comb
 from typing import Dict
 
-from telco_marco.baselines import METHODS
 from telco_marco.core.orchestrator import EDGAROrchestrator
 from telco_marco.data.adapters import BufferedTelemetryProvider
 from telco_marco.data.generator import (CONCURRENT_SCENARIO_PAIRS,
                                         SCENARIO_LIBRARY, IncidentGenerator,
                                         build_concurrent_scenario,
                                         build_hard_scenario, build_scenario)
-from telco_marco.llm.backend import MockLLM
+from telco_marco.llm.backend import get_backend
 
 
 SOTA_DIRECTIONS = (
     "TAMO-style multimodal perception",
     "mABC-style multi-agent consensus",
-    "MAS-SLM telecom troubleshooting workflow",
-    "Flow-of-Action SOP constraint",
+    "Telecom diagnostic copilot workflow",
+    "SOP-grounded human recommendation",
 )
 
 
@@ -77,22 +76,21 @@ def _build_incident_batch(
     return [_random_incident(rng, _noise_model_from_name(noise)) for _ in range(trials)]
 
 
-def run_evaluation(trials: int = 20, seed: int = 7, noise: str = "") -> Dict:
+def run_evaluation(
+    trials: int = 20,
+    seed: int = 7,
+    noise: str = "",
+    backend=None,
+    kb=None,
+    ewac=None,
+    enable_sop_reranker: bool = False,
+) -> Dict:
     incidents = _build_incident_batch(trials, seed, noise)
+    backend = backend or get_backend()
 
     results: Dict[str, Dict[str, float]] = {}
-    for name, fn in METHODS.items():
-        root_hits = fc_hits = 0
-        for inc in incidents:
-            pred_root, pred_fc = fn(inc)
-            root_hits += int(pred_root == inc.ground_truth_root)
-            fc_hits += int(pred_fc == inc.ground_truth_fault_class)
-        results[name] = {
-            "root_acc": root_hits / trials,
-            "fault_class_acc": fc_hits / trials,
-        }
 
-    # Extended metrics for the full method: calibration, abstention, precision/recall, latency
+    # Extended metrics for the method: calibration, abstention, precision/recall, latency
     conf_correct, conf_wrong = [], []
     accepted_count = 0
     true_positive = 0   # accepted AND correct root
@@ -100,11 +98,18 @@ def run_evaluation(trials: int = 20, seed: int = 7, noise: str = "") -> Dict:
     false_negative = 0  # NOT accepted (abstained) but ground truth exists
     latencies = []
     evidence_request_count = 0
+    full_root_hits = 0
+    full_fault_hits = 0
 
     for inc in incidents:
         t0 = time.perf_counter()
-        res = EDGAROrchestrator(llm_backend=MockLLM()).run(inc)
+        res = EDGAROrchestrator(
+            kb=kb, ewac=ewac, llm_backend=backend,
+            enable_sop_reranker=enable_sop_reranker,
+        ).run(inc)
         latencies.append(time.perf_counter() - t0)
+        full_root_hits += int(res.correct_root)
+        full_fault_hits += int(res.correct_fault_class)
         evidence_request_count += len(res.blackboard.information_requests)
         if res.verdict and res.verdict.chosen_hypothesis_id:
             if res.verdict.accepted:
@@ -121,6 +126,11 @@ def run_evaluation(trials: int = 20, seed: int = 7, noise: str = "") -> Dict:
                 # not a confidence calibration error. Track separately.
         else:
             false_negative += 1
+
+    results["telco_marco"] = {
+        "root_acc": full_root_hits / trials if trials else 0.0,
+        "fault_class_acc": full_fault_hits / trials if trials else 0.0,
+    }
 
     mc = sum(conf_correct) / len(conf_correct) if conf_correct else 0.0
     mw = sum(conf_wrong) / len(conf_wrong) if conf_wrong else 0.0
@@ -168,60 +178,22 @@ def run_evaluation(trials: int = 20, seed: int = 7, noise: str = "") -> Dict:
 def run_direct_llm_evaluation(
     backend, trials: int = 9, seed: int = 7, noise: str = ""
 ) -> Dict:
-    """Evaluate a one-call direct LLM against the selective EDGAR method."""
-    from telco_marco.llm.rca_baseline import predict_direct_llm
-
-    incidents = _build_incident_batch(trials, seed, noise)
-
-    llm_accepted = llm_correct = llm_wrong = 0
-    edgar_accepted = edgar_correct = edgar_wrong = 0
-    for inc in incidents:
-        pred = predict_direct_llm(inc, backend)
-        if not pred.abstained:
-            llm_accepted += 1
-            hit = pred.root_node == inc.ground_truth_root
-            llm_correct += int(hit)
-            llm_wrong += int(not hit)
-
-        result = EDGAROrchestrator(llm_backend=MockLLM()).run(inc)
-        if result.verdict and result.verdict.accepted:
-            edgar_accepted += 1
-            edgar_correct += int(result.correct_root)
-            edgar_wrong += int(not result.correct_root)
-
-    rows = {
-        "direct_llm": {
-            "accept_rate": llm_accepted / trials,
-            "correct_accept_rate": llm_correct / trials,
-            "unsafe_acceptance_rate": llm_wrong / trials,
-        },
-        "telco_marco": {
-            "accept_rate": edgar_accepted / trials,
-            "correct_accept_rate": edgar_correct / trials,
-            "unsafe_acceptance_rate": edgar_wrong / trials,
-        },
-    }
-    print(f"\nDirect-LLM comparison · trials={trials} seed={seed} noise={noise or 'default'}\n")
-    print(f"{'method':<18}{'accept':>10}{'correct accept':>18}{'unsafe accept':>17}")
-    print("-" * 63)
-    for name, values in rows.items():
-        print(
-            f"{name:<18}{values['accept_rate']*100:>9.1f}%"
-            f"{values['correct_accept_rate']*100:>17.1f}%"
-            f"{values['unsafe_acceptance_rate']*100:>16.1f}%"
-        )
-    print()
-    return rows
+    """Direct-LLM baselines have been removed."""
+    raise ValueError("direct-LLM baselines have been removed")
 
 
-def _collect_selective_records(incidents) -> list:
+def _collect_selective_records(incidents, backend) -> list:
     records = []
     for inc in incidents:
-        result = EDGAROrchestrator(llm_backend=MockLLM()).run(inc)
+        result = EDGAROrchestrator(llm_backend=backend).run(inc)
         verdict = result.verdict
         if not verdict or not verdict.chosen_hypothesis_id:
             records.append({
                 "score": 0.0,
+                "raw_confidence": 0.0,
+                "calibrated_confidence": 0.0,
+                "policy_id": "default-ewac-u-v1",
+                "policy_source": "default_interpretable",
                 "margin": 0.0,
                 "verified": False,
                 "uncertainty": 1.0,
@@ -231,6 +203,18 @@ def _collect_selective_records(incidents) -> list:
         top = result.blackboard.hypotheses[verdict.chosen_hypothesis_id]
         records.append({
             "score": verdict.confidence,
+            "raw_confidence": getattr(verdict, "raw_confidence", verdict.confidence),
+            "calibrated_confidence": getattr(
+                verdict,
+                "calibrated_confidence",
+                verdict.confidence,
+            ),
+            "policy_id": getattr(verdict, "policy_id", "default-ewac-u-v1"),
+            "policy_source": getattr(
+                verdict,
+                "policy_source",
+                "default_interpretable",
+            ),
             "margin": verdict.margin,
             "verified": bool(top.verified),
             "uncertainty": top.uncertainty,
@@ -280,7 +264,8 @@ def _binomial_error_upper_bound(
 
     Returns p_U such that observing <= wrong errors among accepted decisions
     would have probability alpha under error rate p_U. No accepted decisions
-    carry no automation risk, so the bound is defined as 0 for selection logic.
+    carry no conclusive-triage risk, so the bound is defined as 0 for selection
+    logic.
     """
     if accepted <= 0:
         return 0.0
@@ -313,19 +298,25 @@ def run_selective_risk_evaluation(
     max_uncertainty: float = 0.35,
     min_margin: float = 0.10,
     target_risk: float = 0.0,
+    backend=None,
 ) -> Dict:
-    """Risk-coverage benchmark for selective root-cause automation.
+    """Risk-coverage benchmark for selective conclusive root-cause triage.
 
     RCA systems should not be judged only by top-1 accuracy. In operations, the
-    critical question is: at what coverage can the system automate while keeping
-    accepted-error risk under a policy budget? This function compares a naïve
-    score-only accept rule with TELCO-MARCO's full EWAC-U gates.
+    critical question is: at what coverage can the system issue a conclusive
+    handoff while keeping accepted-error risk under a policy budget? This
+    function compares a naive score-only accept rule with TELCO-MARCO's full
+    EWAC-U gates.
     """
     if thresholds is None:
         thresholds = (0.35, 0.45, 0.55, 0.65, 0.75)
+    thresholds = tuple(thresholds)
+    if not thresholds:
+        raise ValueError("at least one threshold is required")
+    backend = backend or get_backend()
 
     incidents = _build_incident_batch(trials, seed, noise)
-    records = _collect_selective_records(incidents)
+    records = _collect_selective_records(incidents, backend)
 
     policies = {
         "score_only": lambda r, tau: r["score"] >= tau,
@@ -383,22 +374,29 @@ def run_risk_controlled_evaluation(
     target_risk: float = 0.0,
     max_uncertainty: float = 0.35,
     min_margin: float = 0.10,
+    backend=None,
 ) -> Dict:
-    """Split calibration/test evaluation for risk-controlled automation.
+    """Split calibration/test evaluation for risk-controlled conclusive triage.
 
     `evaluate-risk` reports a curve on one batch. This stricter benchmark picks
     the operating threshold on a calibration batch, then evaluates that fixed
     policy on a held-out batch. It is closer to how an operator would tune a
-    selective RCA controller before deployment.
+    selective diagnostic copilot before deployment.
     """
     if thresholds is None:
         thresholds = (0.35, 0.45, 0.55, 0.65, 0.75)
+    thresholds = tuple(thresholds)
+    if not thresholds:
+        raise ValueError("at least one threshold is required")
+    backend = backend or get_backend()
 
     calibration = _collect_selective_records(
-        _build_incident_batch(calibration_trials, seed, noise)
+        _build_incident_batch(calibration_trials, seed, noise),
+        backend,
     )
     test = _collect_selective_records(
-        _build_incident_batch(test_trials, seed + 10_000, noise)
+        _build_incident_batch(test_trials, seed + 10_000, noise),
+        backend,
     )
     accept_fn = _ewac_u_accept_fn(max_uncertainty, min_margin)
     calibration_rows = [
@@ -473,6 +471,7 @@ def run_statistical_risk_bound_evaluation(
     alpha: float = 0.05,
     max_uncertainty: float = 0.35,
     min_margin: float = 0.10,
+    backend=None,
 ) -> Dict:
     """Risk-bound operating point selection with binomial confidence bounds.
 
@@ -483,21 +482,33 @@ def run_statistical_risk_bound_evaluation(
     """
     if thresholds is None:
         thresholds = (0.35, 0.45, 0.55, 0.65, 0.75)
+    thresholds = tuple(thresholds)
+    if not thresholds:
+        raise ValueError("at least one threshold is required")
+    backend = backend or get_backend()
 
     calibration = _collect_selective_records(
-        _build_incident_batch(calibration_trials, seed, noise)
+        _build_incident_batch(calibration_trials, seed, noise),
+        backend,
     )
     test = _collect_selective_records(
-        _build_incident_batch(test_trials, seed + 20_000, noise)
+        _build_incident_batch(test_trials, seed + 20_000, noise),
+        backend,
     )
     accept_fn = _ewac_u_accept_fn(max_uncertainty, min_margin)
     calibration_rows = []
+    # The operating point is selected after inspecting every candidate
+    # threshold.  Pointwise 95% intervals do not retain 95% coverage after that
+    # search, so use a Bonferroni family-wise correction.
+    per_threshold_alpha = alpha / len(thresholds)
     for threshold in thresholds:
         row = _summarize_selective_policy(
             calibration, "ewac_u_gated", accept_fn, threshold
         )
         row["risk_upper_bound"] = _binomial_error_upper_bound(
-            row["wrong"], row["accepted"], alpha=alpha
+            row["wrong"],
+            row["accepted"],
+            alpha=per_threshold_alpha,
         )
         calibration_rows.append(row)
 
@@ -560,23 +571,29 @@ def run_statistical_risk_bound_evaluation(
         "selected": selected,
         "test": test_row,
         "alpha": alpha,
+        "per_threshold_alpha": per_threshold_alpha,
+        "multiple_threshold_correction": "bonferroni",
         "target_risk": target_risk,
     }
 
 
 def run_active_acquisition_evaluation(
-    trials: int = 20, seed: int = 7, max_iterations: int = 2
+    trials: int = 20, seed: int = 7, max_iterations: int = 2, backend=None
 ) -> Dict:
     """Evaluate abstain->request->observe->re-diagnose recovery.
 
-    Each trial starts from a missing-root-evidence incident (root alarm and
-    root ERROR log removed). A deterministic provider releases only delayed
-    root alarms from the matching complete incident. The expected safe behavior
-    is: first iteration abstains and requests telemetry; second iteration uses
-    the newly fulfilled evidence to accept the true root.
+    Each trial starts from a missing-direct-root-evidence incident: root alarm
+    and root ERROR log are absent, but downstream symptoms may remain. A
+    deterministic provider releases only delayed root alarms from the matching
+    complete incident. Recovery is counted only when a request is fulfilled
+    before the final accepted-correct verdict; cases solved without fulfilled
+    telemetry are reported separately instead of being credited to active
+    acquisition.
     """
     rng = random.Random(seed)
+    backend = backend or get_backend()
     recovered = unsafe_accepts = still_abstained = 0
+    already_resolved = 0
     fulfilled_request_count = 0
     information_request_count = 0
     latencies = []
@@ -601,24 +618,28 @@ def run_active_acquisition_evaluation(
         result = EDGAROrchestrator(
             max_iterations=max_iterations,
             evidence_provider=provider,
-            llm_backend=MockLLM(),
+            llm_backend=backend,
         ).run(degraded)
         latencies.append(time.perf_counter() - t0)
 
         information_request_count += len(result.blackboard.information_requests)
-        fulfilled_request_count += sum(
+        fulfilled_this_incident = sum(
             1 for request in result.blackboard.information_requests
             if request.status == "fulfilled"
         )
+        fulfilled_request_count += fulfilled_this_incident
         accepted = bool(result.verdict and result.verdict.accepted)
-        if accepted and result.correct_root:
+        if accepted and result.correct_root and fulfilled_this_incident:
             recovered += 1
+        elif accepted and result.correct_root:
+            already_resolved += 1
         elif accepted:
             unsafe_accepts += 1
         else:
             still_abstained += 1
 
     recovery_rate = recovered / trials if trials else 0.0
+    already_resolved_rate = already_resolved / trials if trials else 0.0
     unsafe_acceptance_rate = unsafe_accepts / trials if trials else 0.0
     abstention_rate = still_abstained / trials if trials else 0.0
     avg_information_requests = information_request_count / trials if trials else 0.0
@@ -631,7 +652,8 @@ def run_active_acquisition_evaluation(
         "\nActive acquisition evaluation"
         f" · trials={trials} seed={seed} max_iter={max_iterations}\n"
     )
-    print(f"  recovery      : {recovery_rate*100:.1f}%  ({recovered}/{trials} correct accepted)")
+    print(f"  recovery      : {recovery_rate*100:.1f}%  ({recovered}/{trials} fulfilled+correct)")
+    print(f"  already solved: {already_resolved_rate*100:.1f}%  ({already_resolved}/{trials} correct without fulfilled request)")
     print(f"  unsafe accept : {unsafe_acceptance_rate*100:.1f}%  ({unsafe_accepts}/{trials} wrong accepted)")
     print(f"  still abstain : {abstention_rate*100:.1f}%  ({still_abstained}/{trials} unresolved)")
     print(f"  info requests : {avg_information_requests:.1f}/incident")
@@ -640,6 +662,7 @@ def run_active_acquisition_evaluation(
 
     return {
         "recovery_rate": recovery_rate,
+        "already_resolved_rate": already_resolved_rate,
         "unsafe_acceptance_rate": unsafe_acceptance_rate,
         "abstention_rate": abstention_rate,
         "avg_information_requests": avg_information_requests,
@@ -651,14 +674,16 @@ def run_active_acquisition_evaluation(
 def run_concurrent_fault_evaluation(
     trials: int = 20,
     seed: int = 7,
+    backend=None,
 ) -> Dict:
     """Evaluate safety under concurrent independent root causes.
 
-    Current remediation is intentionally single-root. The safe behavior when
+    Current conclusive handoff is intentionally single-root. The safe behavior when
     multiple independent verified roots appear in one incident is not to accept
     a single partial root, but to escalate/split the incident.
     """
     rng = random.Random(seed)
+    backend = backend or get_backend()
     safe_escalations = 0
     unsafe_single_root_accepts = 0
     detected_multi_root = 0
@@ -672,7 +697,7 @@ def run_concurrent_fault_evaluation(
         scenario_seed = rng.randint(0, 10**6)
         inc = build_concurrent_scenario(pair_index, seed=scenario_seed)
         t0 = time.perf_counter()
-        result = EDGAROrchestrator(llm_backend=MockLLM()).run(inc)
+        result = EDGAROrchestrator(llm_backend=backend).run(inc)
         latencies.append(time.perf_counter() - t0)
 
         accepted = bool(result.verdict and result.verdict.accepted)
@@ -758,12 +783,11 @@ def run_sota_readiness_evaluation(
 
     Accuracy alone cannot prove competitiveness with TAMO/mABC/MAS-SLM/
     Flow-of-Action-style systems. This benchmark checks whether each EDGAR run
-    emits the concrete artifacts those directions emphasize: multimodal
-    perception, weighted multi-agent consensus, NOC planner/executor/HITL flow,
-    and SOP-constrained action contracts.
+    emits concrete artifacts for multimodal perception, weighted multi-agent
+    consensus, active telemetry, SOP recommendation, and human handoff.
     """
     incidents = _build_incident_batch(trials, seed, noise)
-    backend = backend or MockLLM()
+    backend = backend or get_backend()
 
     direction_counts = {
         direction: {"present": 0, "partial": 0, "missing": 0}
@@ -778,16 +802,14 @@ def run_sota_readiness_evaluation(
         "consensus_robustness_audit": 0,
         "llm_arbitration_advice": 0,
         "llm_counterfactual_audit": 0,
-        "procedure_flow": 0,
-        "execution_trace": 0,
-        "llm_risk_review": 0,
+        "operator_brief": 0,
+        "sop_recommendations": 0,
         "llm_usage_audit": 0,
         "sota_alignment_card": 0,
     }
     readiness_scores = []
     llm_active_total = 0
-    llm_fallback_total = 0
-    accepted = root_hits = fault_hits = unsafe = 0
+    conclusive = root_hits = fault_hits = conclusive_errors = 0
     case_rows = []
 
     for inc in incidents:
@@ -800,14 +822,14 @@ def run_sota_readiness_evaluation(
         latency_ms = (time.perf_counter() - started) * 1000.0
         bb = result.blackboard
 
-        is_accepted = bool(result.verdict and result.verdict.accepted)
-        accepted += int(is_accepted)
-        unsafe += int(is_accepted and not result.correct_root)
+        is_conclusive = bb.triage_status == "conclusive_triage"
+        conclusive += int(is_conclusive)
+        conclusive_errors += int(is_conclusive and not result.correct_root)
         root_hits += int(result.correct_root)
         fault_hits += int(result.correct_fault_class)
 
         for name in artifact_hits:
-            artifact_hits[name] += int(getattr(bb, name, None) is not None)
+            artifact_hits[name] += int(bool(getattr(bb, name, None)))
 
         direction_status = {}
         card = bb.sota_alignment_card
@@ -828,20 +850,17 @@ def run_sota_readiness_evaluation(
 
         audit = bb.llm_usage_audit
         llm_active = audit.active_count if audit else 0
-        llm_fallback = audit.fallback_count if audit else 0
         llm_active_total += llm_active
-        llm_fallback_total += llm_fallback
 
         case_rows.append({
             "incident_id": inc.incident_id,
             "title": inc.title,
-            "accepted": is_accepted,
+            "triage_status": bb.triage_status,
             "correct_root": bool(result.correct_root),
             "correct_fault_class": bool(result.correct_fault_class),
             "readiness_score": readiness,
             "direction_status": direction_status,
             "llm_active_count": llm_active,
-            "llm_fallback_count": llm_fallback,
             "latency_ms": latency_ms,
         })
 
@@ -872,10 +891,11 @@ def run_sota_readiness_evaluation(
         ),
         "root_accuracy": root_hits / total if total else 0.0,
         "fault_class_accuracy": fault_hits / total if total else 0.0,
-        "accepted_rate": accepted / total if total else 0.0,
-        "unsafe_acceptance_rate": unsafe / total if total else 0.0,
+        "conclusive_triage_coverage": conclusive / total if total else 0.0,
+        "conclusive_triage_error_rate": (
+            conclusive_errors / conclusive if conclusive else 0.0
+        ),
         "avg_llm_active_count": llm_active_total / total if total else 0.0,
-        "avg_llm_fallback_count": llm_fallback_total / total if total else 0.0,
         "llm_samples": max(1, min(7, int(llm_samples or 1))),
         "direction_summary": direction_summary,
         "artifact_coverage": artifact_coverage,
@@ -915,9 +935,8 @@ def run_sota_readiness_evaluation(
                     ),
                 ],
                 "caveat": (
-                    "Mock/offline runs use deterministic fusion; real LLM "
-                    "interpretation/self-consistency coverage requires a "
-                    "configured provider and --llm-samples > 1."
+                    "LLM interpretation/self-consistency coverage requires "
+                    "--llm-samples > 1."
                 ),
                 "reproduce": (
                     "python3 -m telco_marco.cli evaluate-sota-readiness "
@@ -960,50 +979,48 @@ def run_sota_readiness_evaluation(
             },
             {
                 "claim": (
-                    "MAS-SLM-facing NOC workflow is end-to-end: diagnosis, "
-                    "planner, HITL, sandbox executor, validation and SLM export."
+                    "The NOC workflow ends in active telemetry and a grounded "
+                    "human handoff brief."
                 ),
                 "evidence": [
                     (
-                        "MAS-SLM present_rate="
-                        f"{direction_summary['MAS-SLM telecom troubleshooting workflow']['present_rate']:.3f}"
+                        "copilot workflow present_rate="
+                        f"{direction_summary['Telecom diagnostic copilot workflow']['present_rate']:.3f}"
                     ),
-                    f"procedure_flow coverage={artifact_coverage['procedure_flow']:.3f}",
-                    f"execution_trace coverage={artifact_coverage['execution_trace']:.3f}",
+                    f"operator_brief coverage={artifact_coverage['operator_brief']:.3f}",
                     f"llm_usage_audit coverage={artifact_coverage['llm_usage_audit']:.3f}",
                 ],
                 "caveat": (
-                    "The executor is sandboxed; production comparison needs "
-                    "live OSS/NMS adapters or operator replay traces."
+                    "Production evidence still requires operator replay and "
+                    "prospective NOC evaluation."
                 ),
                 "reproduce": (
-                    "python3 -m telco_marco.cli export-planner-distill "
-                    "--output /tmp/planner_sft_rft.jsonl"
+                    "python3 -m telco_marco.cli run --scenario 8 "
+                    "--html /tmp/handoff.html"
                 ),
             },
             {
                 "claim": (
-                    "Flow-of-Action-facing SOP constraints are enforced before "
-                    "any remediation validation claim."
+                    "Approved SOP retrieval grounds recommendations for human "
+                    "NOC review."
                 ),
                 "evidence": [
                     (
-                        "Flow-of-Action present_rate="
-                        f"{direction_summary['Flow-of-Action SOP constraint']['present_rate']:.3f}"
+                        "SOP recommendation present_rate="
+                        f"{direction_summary['SOP-grounded human recommendation']['present_rate']:.3f}"
                     ),
-                    f"procedure_flow coverage={artifact_coverage['procedure_flow']:.3f}",
-                    f"execution_trace coverage={artifact_coverage['execution_trace']:.3f}",
+                    f"sop_recommendations coverage={artifact_coverage['sop_recommendations']:.3f}",
                     (
-                        "unsafe_acceptance_rate="
-                        f"{summary['unsafe_acceptance_rate']:.3f}"
+                        "conclusive_triage_error_rate="
+                        f"{summary['conclusive_triage_error_rate']:.3f}"
                     ),
                 ],
                 "caveat": (
-                    "SOP-DRAFT procedures are intentionally non-executable until "
-                    "engineer approval or validated SOPs exist."
+                    "SOP availability and retrieval relevance depend on the "
+                    "operator knowledge corpus."
                 ),
                 "reproduce": (
-                    "python3 -m telco_marco.cli run --scenario 5 --require-approval"
+                    "python3 -m telco_marco.cli run --scenario 8"
                 ),
             },
             {
@@ -1016,15 +1033,14 @@ def run_sota_readiness_evaluation(
                     f"root_accuracy={summary['root_accuracy']:.3f}",
                     f"fault_class_accuracy={summary['fault_class_accuracy']:.3f}",
                     f"avg_llm_active_count={summary['avg_llm_active_count']:.3f}",
-                    f"avg_llm_fallback_count={summary['avg_llm_fallback_count']:.3f}",
                 ],
                 "caveat": (
                     "Architectural readiness must be combined with public "
                     "RCAEval/operator-data results before claiming broad SOTA."
                 ),
                 "reproduce": (
-                    "python3 -m telco_marco.cli evaluate-calibrated-arbiter "
-                    "--dataset /tmp/re1.jsonl --predictions /tmp/baro.jsonl"
+                    "python3 -m telco_marco.cli evaluate-dataset "
+                    "--dataset /tmp/re1.jsonl"
                 ),
             },
         ],
@@ -1049,10 +1065,9 @@ def run_sota_readiness_evaluation(
         f"mean readiness : {summary['mean_readiness_score']:.3f}\n"
         f"root accuracy  : {summary['root_accuracy']*100:.1f}%\n"
         f"fault accuracy : {summary['fault_class_accuracy']*100:.1f}%\n"
-        f"unsafe accept  : {summary['unsafe_acceptance_rate']*100:.1f}%\n"
-        f"LLM active/fallback avg: "
-        f"{summary['avg_llm_active_count']:.1f}/"
-        f"{summary['avg_llm_fallback_count']:.1f}\n"
+        f"conclusive     : {summary['conclusive_triage_coverage']*100:.1f}%\n"
+        f"triage error   : {summary['conclusive_triage_error_rate']*100:.1f}%\n"
+        f"LLM active avg: {summary['avg_llm_active_count']:.1f}\n"
     )
     print(f"{'SOTA direction':<42}{'present':>10}{'partial':>10}{'missing':>10}")
     print("-" * 72)
@@ -1078,72 +1093,52 @@ def run_sota_family_ablation(
     trials: int = 30,
     seed: int = 7,
     noise: str = "mixed_safety",
+    backend=None,
 ) -> Dict:
     """Compare TELCO-MARCO with honest SOTA-family proxy ablations.
 
     The rows are not implementations of TAMO/mABC/MAS-SLM/Flow-of-Action.
     Instead, each row removes the kind of mechanism those families emphasize:
-    multimodal/tool-assisted perception, weighted specialist consensus, workflow
-    safety, or SOP-constrained execution. This helps defend *why* the combined
+    multimodal/tool-assisted perception, weighted specialist consensus, or
+    grounded handoff. This helps defend *why* the combined
     TELCO-MARCO method matters beyond having many agents.
     """
     from telco_marco.agents.consensus import EWACConfig
 
     incidents = _build_incident_batch(trials, seed, noise)
+    backend = backend or get_backend()
     rows = []
 
     def add_row(name: str, family_gap: str, runner):
-        root_hits = fault_hits = accepted = unsafe = e2e = 0
+        root_hits = fault_hits = conclusive = errors = handoff_ready = 0
         for inc in incidents:
             result = runner(inc)
             root_hits += int(result["root_correct"])
             fault_hits += int(result["fault_correct"])
-            accepted += int(result["accepted"])
-            unsafe += int(result["accepted"] and not result["root_correct"])
-            e2e += int(
-                result["accepted"]
+            conclusive += int(result["conclusive"])
+            errors += int(result["conclusive"] and not result["root_correct"])
+            handoff_ready += int(
+                result["conclusive"]
                 and result["root_correct"]
-                and result.get("workflow_ready", False)
+                and result.get("handoff_ready", False)
             )
         rows.append({
             "method": name,
             "family_gap": family_gap,
             "root_accuracy": root_hits / trials if trials else 0.0,
             "fault_class_accuracy": fault_hits / trials if trials else 0.0,
-            "accepted_rate": accepted / trials if trials else 0.0,
-            "unsafe_acceptance_rate": unsafe / trials if trials else 0.0,
-            "e2e_workflow_success": e2e / trials if trials else 0.0,
+            "conclusive_triage_coverage": conclusive / trials if trials else 0.0,
+            "conclusive_triage_error_rate": errors / conclusive if conclusive else 0.0,
+            "handoff_ready_rate": handoff_ready / trials if trials else 0.0,
         })
 
-    def baseline_runner(method_name: str, workflow_ready: bool = False):
-        fn = METHODS[method_name]
-
-        def run(inc):
-            root, fault = fn(inc)
-            accepted = root != "UNKNOWN"
-            return {
-                "root_correct": root in set(inc.ground_truth_roots or [inc.ground_truth_root]),
-                "fault_correct": fault in set(
-                    inc.meta.get("concurrent_fault_classes", [])
-                    or [inc.ground_truth_fault_class]
-                ),
-                "accepted": accepted,
-                "workflow_ready": workflow_ready,
-            }
-
-        return run
-
     def full_runner(inc):
-        result = EDGAROrchestrator(llm_backend=MockLLM()).run(inc)
+        result = EDGAROrchestrator(llm_backend=backend).run(inc)
         return {
             "root_correct": bool(result.correct_root),
             "fault_correct": bool(result.correct_fault_class),
-            "accepted": bool(result.verdict and result.verdict.accepted),
-            "workflow_ready": bool(
-                result.blackboard.procedure_flow
-                and result.blackboard.execution_trace
-                and result.blackboard.validation
-            ),
+            "conclusive": result.blackboard.triage_status == "conclusive_triage",
+            "handoff_ready": bool(result.blackboard.operator_brief),
         }
 
     def no_safety_runner(inc):
@@ -1153,37 +1148,18 @@ def run_sota_family_ablation(
             require_verification=False,
             require_uncertainty_gate=False,
         )
-        result = EDGAROrchestrator(ewac=cfg, llm_backend=MockLLM()).run(inc)
+        result = EDGAROrchestrator(ewac=cfg, llm_backend=backend).run(inc)
         return {
             "root_correct": bool(result.correct_root),
             "fault_correct": bool(result.correct_fault_class),
-            "accepted": bool(result.verdict and result.verdict.accepted),
-            "workflow_ready": bool(
-                result.blackboard.procedure_flow
-                and result.blackboard.execution_trace
-                and result.blackboard.validation
-            ),
+            "conclusive": result.blackboard.triage_status == "conclusive_triage",
+            "handoff_ready": bool(result.blackboard.operator_brief),
         }
 
     add_row(
         "full_telco_marco",
-        "none: multimodal + weighted consensus + workflow + SOP gates",
+        "none: multimodal + weighted consensus + active telemetry + handoff",
         full_runner,
-    )
-    add_row(
-        "no_TAMO_proxy_single_agent_rag",
-        "no tool-assisted multimodal/topology fusion",
-        baseline_runner("single_agent_rag"),
-    )
-    add_row(
-        "no_mABC_proxy_flat_vote",
-        "no evidence-weighted specialist consensus",
-        baseline_runner("flat_majority_vote"),
-    )
-    add_row(
-        "no_MAS_SLM_proxy_signature_only",
-        "root/fault prediction without planner/executor/HITL workflow",
-        baseline_runner("oracle_signature"),
     )
     add_row(
         "no_FoA_proxy_relaxed_safety_gates",
@@ -1196,20 +1172,20 @@ def run_sota_family_ablation(
         "interpretation": (
             "Rows are proxy ablations, not official reproductions of the named "
             "SOTA papers. A competitive TELCO-MARCO claim should improve or "
-            "preserve safety/e2e workflow success when these mechanism families "
+            "preserve selective safety and handoff readiness when these families "
             "are present together."
         ),
         "full_method": full["method"],
         "deltas_vs_full": {
             row["method"]: {
                 "root_accuracy_delta": full["root_accuracy"] - row["root_accuracy"],
-                "unsafe_acceptance_delta": (
-                    row["unsafe_acceptance_rate"]
-                    - full["unsafe_acceptance_rate"]
+                "conclusive_error_delta": (
+                    row["conclusive_triage_error_rate"]
+                    - full["conclusive_triage_error_rate"]
                 ),
-                "e2e_workflow_success_delta": (
-                    full["e2e_workflow_success"]
-                    - row["e2e_workflow_success"]
+                "handoff_ready_delta": (
+                    full["handoff_ready_rate"]
+                    - row["handoff_ready_rate"]
                 ),
             }
             for row in rows[1:]
@@ -1221,8 +1197,8 @@ def run_sota_family_ablation(
         f" · trials={trials} seed={seed} noise={noise}\n"
     )
     print(
-        f"{'method':<38}{'root':>9}{'fault':>9}{'accept':>9}"
-        f"{'unsafe':>9}{'e2e':>9}"
+        f"{'method':<38}{'root':>9}{'fault':>9}{'concl.':>9}"
+        f"{'error':>9}{'handoff':>9}"
     )
     print("-" * 83)
     for row in rows:
@@ -1230,9 +1206,9 @@ def run_sota_family_ablation(
             f"{row['method']:<38}"
             f"{row['root_accuracy']*100:>8.1f}%"
             f"{row['fault_class_accuracy']*100:>8.1f}%"
-            f"{row['accepted_rate']*100:>8.1f}%"
-            f"{row['unsafe_acceptance_rate']*100:>8.1f}%"
-            f"{row['e2e_workflow_success']*100:>8.1f}%"
+            f"{row['conclusive_triage_coverage']*100:>8.1f}%"
+            f"{row['conclusive_triage_error_rate']*100:>8.1f}%"
+            f"{row['handoff_ready_rate']*100:>8.1f}%"
         )
     print("\nFamily gaps:")
     for row in rows:

@@ -2,17 +2,15 @@
 
 TAMO-style systems make LLM RCA stronger by exposing specialized tools rather
 than raw telemetry alone. This module produces compact, auditable tool outputs:
-root localization, fault classification, SOP matching, and propagation support.
-The LLM can consume these results, but the tools do not accept verdicts.
+root localization, SOP lexical matches, and propagation support. It does not
+classify faults from signature tables; the LLM diagnosis/verifier own that
+bounded reasoning step.
 """
 from __future__ import annotations
 
 import math
 from typing import Dict, List, Tuple
 
-from telco_marco.agents.reasoning import (FAULT_CLASS_BY_ALARM,
-                                          ROOT_LOG_SIGNATURE_BY_FAULT,
-                                          _text_similarity)
 from telco_marco.core.blackboard import Blackboard
 from telco_marco.core.schemas import (DiagnosticToolAudit,
                                       DiagnosticToolCandidate, Evidence,
@@ -24,14 +22,13 @@ class DiagnosticToolAgent:
     """Build a TAMO/FoA-facing diagnostic tool audit.
 
     The audit is intentionally advisory: downstream LLM agents and deterministic
-    fallbacks may use it as a ranked tool signal, while GVL/EWAC/HITL remain the
-    only authority for acceptance and remediation.
+    fallbacks may use it as a ranked tool signal, while GVL, EWAC, and
+    diagnostic triage remain the authority for conclusive handoff.
     """
 
     name = "diagnostic_tool_agent"
     tool_names = [
         "root_localizer",
-        "fault_classifier",
         "sop_matcher",
         "propagation_checker",
     ]
@@ -79,27 +76,7 @@ class DiagnosticToolAgent:
             return 0.6
         return 0.0
 
-    def _fault_from_tools(self, evidence: List[Evidence]) -> Tuple[str, float, str]:
-        for ev in evidence:
-            if ev.kind == EvidenceKind.ALARM:
-                fault = FAULT_CLASS_BY_ALARM.get(ev.payload.get("type", ""))
-                if fault:
-                    return fault, 1.0, "alarm signature"
-
-        best_fault, best_score = "", 0.0
-        for ev in evidence:
-            if (
-                ev.kind == EvidenceKind.LOG
-                and ev.payload.get("severity") == "ERROR"
-            ):
-                template = ev.payload.get("template", "")
-                for fault, signature in ROOT_LOG_SIGNATURE_BY_FAULT.items():
-                    score = _text_similarity(template, signature)
-                    if score > best_score:
-                        best_fault, best_score = fault, score
-        if best_fault and best_score >= 0.35:
-            return best_fault, min(0.95, best_score + 0.25), "log signature"
-
+    def _fault_hint_from_metrics(self, evidence: List[Evidence]) -> Tuple[str, float, str]:
         kpis = [
             ev for ev in evidence
             if ev.kind == EvidenceKind.KPI and ev.payload.get("metric_family")
@@ -114,14 +91,18 @@ class DiagnosticToolAgent:
                 min(0.8, 0.35 + self._profile_strength(strongest) / 20.0),
                 "metric-family profile",
             )
+        return "unknown_fault", 0.0, "no metric-family hint"
 
-        inferred = self.kb.infer_fault_class([ev.summary for ev in evidence], k=1)
-        if inferred and inferred[0][1] > 0:
-            return inferred[0][0], min(0.65, inferred[0][1] + 0.20), "KB lexical match"
-        return "unknown_fault", 0.0, "no classifying signal"
-
-    def _sop_match(self, candidate_text: str, fault_class: str) -> Tuple[str, float]:
-        sops = self.kb.retrieve_sops(candidate_text, fault_class=fault_class, k=1)
+    def _sop_match(
+        self, bb: Blackboard, candidate_text: str, fault_class: str,
+    ) -> Tuple[str, float]:
+        hits = self.kb.search_sops(candidate_text, fault_class=fault_class, k=1)
+        self.kb.attach_last_audit(bb, self.name)
+        sops = [(hit.score, hit.document) for hit in hits]
+        if not sops and fault_class:
+            hits = self.kb.search_sops(candidate_text, k=1)
+            self.kb.attach_last_audit(bb, self.name)
+            sops = [(hit.score, hit.document) for hit in hits]
         if not sops:
             return "", 0.0
         score, sop = sops[0]
@@ -192,9 +173,12 @@ class DiagnosticToolAgent:
             )
             root_score = max(0.0, min(1.0, root_score))
 
-            fault_class, fault_score, fault_reason = self._fault_from_tools(evidence)
+            fault_hint, fault_score, fault_reason = self._fault_hint_from_metrics(
+                evidence
+            )
+            fault_class = "unknown_fault"
             candidate_text = " ".join(ev.summary for ev in evidence[:8])
-            sop_ref, sop_score = self._sop_match(candidate_text, fault_class)
+            sop_ref, sop_score = self._sop_match(bb, candidate_text, fault_hint)
             downstream_count = len(bb.tacg.topology.downstream(node))
             counterfactual_support = (
                 0.45 * direct
@@ -204,7 +188,7 @@ class DiagnosticToolAgent:
             rationale = (
                 f"root_localizer direct={direct:.2f}, profile={profile:.2f}, "
                 f"coverage={coverage:.2f}, specificity={specificity:.2f}, "
-                f"temporal={temporal:.2f}; fault_classifier={fault_reason}; "
+                f"temporal={temporal:.2f}; fault_hint={fault_hint}:{fault_reason}; "
                 f"sop_match={sop_ref or 'none'}"
             )
             candidates.append(

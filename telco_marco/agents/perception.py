@@ -19,7 +19,8 @@ from telco_marco.core.schemas import (Domain, Evidence, EvidenceKind,
                                       ObservationNodeProfile,
                                       TimeAlignedObservationProfile)
 from telco_marco.data.generator import Incident
-from telco_marco.llm.backend import LLMBackend, MockLLM
+from telco_marco.llm.backend import (LLMBackend, LLMConfigurationError,
+                                     LLMRequestError)
 
 
 class AlarmAgent:
@@ -305,7 +306,7 @@ Rules:
 - Use only supplied node_ref values and evidence_refs.
 - Focus on temporal precedence, cross-modal support, topology propagation and
   symptom-as-cause risks.
-- Do not produce a final root-cause verdict and do not propose remediation.
+- Do not produce a final root-cause verdict and do not propose network changes.
 - If signals are weak, mark nodes as context/symptom and explain uncertainty.
 """
 
@@ -471,11 +472,14 @@ class LLMObservationFusionAgent:
         )
 
     def perceive(self, bb: Blackboard, raise_on_error: bool = False) -> int:
-        if (
-            self.backend is None
-            or isinstance(self.backend, MockLLM)
-            or not bb.observation_profile
-        ):
+        if self.backend is None:
+            raise LLMConfigurationError(
+                "LLMObservationFusionAgent requires an LLM backend"
+            )
+        if not bb.observation_profile or not bb.observation_profile.nodes:
+            # No observable evidence means there is nothing to ground. This is a
+            # safe abstention condition (evidence-or-abstain), not an LLM
+            # failure, so do not raise even in strict mode.
             return 0
         try:
             raw = self.backend.complete(
@@ -487,7 +491,9 @@ class LLMObservationFusionAgent:
         except Exception as exc:
             bb.log("EVIDENCE", self.name, f"LLM observation fusion failed: {exc}")
             if raise_on_error:
-                raise
+                raise LLMRequestError(
+                    f"LLM observation fusion failed: {exc}"
+                ) from exc
             return 0
         interpretation = self._validate(_json_object(raw), bb)
         if not interpretation.candidates:
@@ -496,6 +502,10 @@ class LLMObservationFusionAgent:
                 self.name,
                 "LLM observation fusion rejected: no valid grounded candidates",
             )
+            if raise_on_error:
+                raise LLMRequestError(
+                    "LLM observation fusion rejected: no valid grounded candidates"
+                )
             return 0
         self._apply_bounded_nudge(bb, interpretation)
         bb.llm_observation_interpretation = interpretation
@@ -529,4 +539,8 @@ def run_perception(
     LogAgent().perceive(bb, inc)
     TopologyAgent().perceive(bb, inc)
     ObservationFusionAgent().perceive(bb, inc)
-    LLMObservationFusionAgent(llm_backend).perceive(bb, raise_on_error=strict_llm)
+    if llm_backend is not None or strict_llm:
+        LLMObservationFusionAgent(llm_backend).perceive(
+            bb,
+            raise_on_error=strict_llm,
+        )

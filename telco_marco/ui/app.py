@@ -3,8 +3,8 @@
 Run with:
     streamlit run telco_marco/ui/app.py
 
-Shows: incident selection -> EDGAR agent trace -> TACG symptom map -> hypothesis
-debate & ranking (EWAC) -> SOP-grounded remediation plan + risk gating -> validation.
+Shows: incident selection -> EDGAR trace -> TACG -> hypothesis ranking ->
+active telemetry -> SOP recommendations -> operator handoff.
 """
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import streamlit as st
 
 from telco_marco.core.orchestrator import EDGAROrchestrator
 from telco_marco.data.generator import SCENARIO_LIBRARY, IncidentGenerator
+from telco_marco.llm.backend import get_backend
 
 st.set_page_config(page_title="TELCO-MARCO", page_icon="🛰️", layout="wide")
 st.title("🛰️ TELCO-MARCO")
@@ -26,11 +27,10 @@ with st.sidebar:
     seed = st.slider("Random seed", 0, 999, 42)
     noise = st.slider("Distractor noise", 0, 6, 2)
     max_iter = st.slider("Max EDGAR iterations", 1, 4, 2)
-    auto = st.checkbox("Auto-approve low-risk actions", value=True)
     run_btn = st.button("▶ Run EDGAR troubleshooting", type="primary")
 
 st.markdown("""
-**EDGAR loop:** Evidence → Diagnosis → Grounded Arbitration → Remediation & Validation
+**EDGAR loop:** Evidence → Diagnosis → Grounded Arbitration → Acquisition → Report
 """)
 
 if not run_btn and "result" not in st.session_state:
@@ -40,7 +40,10 @@ if not run_btn and "result" not in st.session_state:
 if run_btn:
     root, fclass, title = SCENARIO_LIBRARY[idx]
     inc = IncidentGenerator(seed=seed).generate(root, fclass, title=title, noise=noise)
-    res = EDGAROrchestrator(max_iterations=max_iter, auto_approve=auto).run(inc)
+    res = EDGAROrchestrator(
+        max_iterations=max_iter,
+        llm_backend=get_backend(),
+    ).run(inc)
     st.session_state["inc"] = inc
     st.session_state["result"] = res
 
@@ -61,7 +64,7 @@ phases = {}
 for ev in bb.trace:
     color = {"EVIDENCE": "🟦", "DIAGNOSIS": "🟨",
              "GROUNDED_ARBITRATION": "🟧",
-             "ACTION": "🟩", "REMEDIATION": "🟪",
+             "HANDOFF": "🟩",
              "START": "⬛"}.get(ev.phase, "⬜")
     st.text(f"{color} [{ev.phase:<20}] {ev.agent:<22} {ev.message}")
 
@@ -128,7 +131,7 @@ for h in bb.ranked_hypotheses():
 if bb.verdict:
     st.subheader("5 · Verdict")
     if bb.verdict.accepted:
-        st.success(f"✅ **Accepted** {bb.hypotheses[bb.verdict.chosen_hypothesis_id].root_node} "
+        st.success(f"✅ **Conclusive triage** {bb.hypotheses[bb.verdict.chosen_hypothesis_id].root_node} "
                    f"— {bb.verdict.reason}")
     else:
         st.warning(f"⚠️ **Inconclusive / escalated** — {bb.verdict.reason}")
@@ -137,8 +140,7 @@ if bb.verdict:
 if bb.root_cause_set:
     st.subheader("5a · Multi-root decomposition")
     st.caption(
-        "Independent verified branches detected. Split the incident or plan "
-        "remediation per branch; no single-root action is auto-executed."
+        "Independent verified branches detected. Review each branch separately."
     )
     for i, component in enumerate(bb.root_cause_set.components, 1):
         affected = ", ".join(component.affected_nodes) or "root-only"
@@ -173,19 +175,17 @@ if getattr(bb, "debate_transcript", None):
     st.subheader("5c · LLM debate transcript (grounded)")
     st.code(bb.debate_transcript, language="text")
 
-# --- remediation plan -------------------------------------------------------
-if bb.plan:
-    st.subheader("6 · Remediation plan (SOP-grounded)")
-    for j, step in enumerate(bb.plan.steps, 1):
-        gate = " 🔒 **HITL approval required**" if step.requires_approval else ""
-        st.markdown(f"**{j}.** {step.description}  `(risk={step.risk})`{gate}")
-        st.caption(f"SOP: {step.sop_ref} · rollback: {step.rollback}")
-    st.metric("Overall risk", f"{bb.plan.overall_risk:.2f}")
+# --- SOP recommendation and handoff ----------------------------------------
+if bb.sop_recommendations:
+    st.subheader("6 · SOP recommendations for NOC review")
+    for item in bb.sop_recommendations:
+        st.markdown(
+            f"**{item['sop_id']} v{item['version']}** · {item['title']} "
+            f"`score={item['score']:.2f}`"
+        )
+        for step in item["recommended_steps"][:5]:
+            st.markdown(f"- {step}")
 
-# --- validation -------------------------------------------------------------
-if bb.validation:
-    st.subheader("7 · Validation")
-    if bb.validation.success:
-        st.success(f"✅ {bb.validation.note}")
-    else:
-        st.error(f"❌ {bb.validation.note}")
+if bb.operator_brief:
+    st.subheader("7 · Operator handoff brief")
+    st.code(bb.operator_brief, language="json")

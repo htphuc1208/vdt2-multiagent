@@ -1,9 +1,12 @@
 {
   "accepted": false,
+  "case_kind": "example",
   "case_study_id": "TELCO-CS-EXAMPLE",
+  "evaluation_mode": "schema_example",
   "evidence_refs": 3,
   "public_redaction_passed": true,
   "resolution_confirmed": null,
+  "source_count": 0,
   "telemetry_items": 3,
   "timeline_events": 3,
   "topology_nodes": 3

@@ -1,521 +1,188 @@
-% !TEX TS-program = xelatex
-% Compile suggestion: xelatex docs/TELCO_MARCO_PAPER.tex
-\documentclass[10pt,twocolumn]{article}
-
-\usepackage[a4paper,top=18mm,bottom=20mm,left=14mm,right=14mm,columnsep=7mm]{geometry}
-\usepackage{fontspec}
-\IfFontExistsTF{TeX Gyre Termes}
-  {\setmainfont{TeX Gyre Termes}}
-  {\setmainfont{Latin Modern Roman}}
-\IfFontExistsTF{TeX Gyre Heros}
-  {\setsansfont{TeX Gyre Heros}}
-  {\setsansfont{Latin Modern Sans}}
-\IfFontExistsTF{DejaVu Sans Mono}
-  {\setmonofont{DejaVu Sans Mono}}
-  {\setmonofont{Latin Modern Mono}}
-
-\usepackage{amsmath,amssymb}
+\documentclass[conference]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath}
 \usepackage{booktabs}
-\usepackage{array}
-\usepackage{tabularx}
-\usepackage{enumitem}
-\usepackage{xcolor}
+\usepackage{url}
 \usepackage{hyperref}
-\usepackage{caption}
 
-\hypersetup{
-  colorlinks=true,
-  linkcolor=blue!45!black,
-  citecolor=blue!45!black,
-  urlcolor=blue!45!black
-}
-
-\captionsetup{font=small,labelfont=bf}
-\setlist[itemize]{leftmargin=*,itemsep=1pt,topsep=2pt}
-\setlist[enumerate]{leftmargin=*,itemsep=1pt,topsep=2pt}
-\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
-\newcommand{\method}{TELCO-MARCO}
-\newcommand{\edgar}{EDGAR}
-\newcommand{\tacg}{TACG}
-\newcommand{\ewac}{EWAC-U}
-\newcommand{\gvl}{GVL}
-\sloppy
-
-\title{\vspace{-8mm}\method: Hệ thống Multi-Agent LLM có kiểm chứng cho hỗ trợ xử lý sự cố mạng viễn thông}
-
-\author{
-Phạm Hữu Chiến Thắng\\
-\small Chuyên ngành DSAI, Chương trình VDT2026\\
-\small Mentor: [Họ và tên mentor], [Đơn vị mentor] --- [email mentor]
-}
-\date{}
+\title{TELCO-MARCO: A Calibrated Multi-Agent Diagnostic Copilot for Telecom NOC Handoff}
+\author{Anonymous Authors}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-Vận hành mạng viễn thông đòi hỏi kỹ sư NOC phải liên kết đồng thời alarm, KPI,
-log, topology, SOP và lịch sử ticket. Khi xảy ra alarm storm hoặc cascading
-fault, cách chẩn đoán dựa trên một agent đơn lẻ hoặc heuristic đếm alarm dễ
-nhầm triệu chứng downstream thành nguyên nhân gốc. Bài báo trình bày
-\method{} (\emph{Telecom Multi-Agent Reasoning \& Consensus Orchestration}), một
-prototype multi-agent LLM cho hỗ trợ xử lý sự cố mạng viễn thông theo vòng lặp
-\edgar{}: Evidence $\rightarrow$ Diagnosis $\rightarrow$ Grounded Arbitration
-$\rightarrow$ Remediation. Đóng góp chính gồm: (i) đồ thị nhân quả nhận biết
-topology (\tacg{}) để ràng buộc không gian giả thuyết; (ii) đồng thuận đối
-kháng có trọng số bằng chứng và uncertainty gate (\ewac{}); (iii) tầng kiểm
-chứng \gvl{} yêu cầu evidence thật thay vì câu trả lời tự do của LLM; (iv) thiết
-kế LLM-first cho quan sát, chẩn đoán, phản biện, lập kế hoạch SOP và review rủi
-ro, nhưng mọi output đều bị chặn bởi evidence ID, SOP ID, HITL, ProcedureFlow và
-ExecutionTrace; và (v) bộ đánh giá an toàn gồm risk-coverage, active telemetry
-acquisition, concurrent-fault safety và public RCAEval RE1. Trên simulator,
-\method{} đạt 100\% root/fault accuracy ở các kịch bản chuẩn, nhưng bài báo nêu
-rõ một baseline tra bảng chữ ký lỗi cũng đạt 100\%, do đó claim chính không nằm
-ở accuracy dễ. Giá trị đo được là \emph{selective safety}: 0\% unsafe acceptance
-với \ewac{} so với 13.3\% khi chỉ dùng score threshold, ngăn 30\% wrong-accept
-khi mất evidence gốc, phục hồi 100\% khi telemetry đến muộn, và đạt 88.0\% root
-accuracy trên RCAEval RE1 metric-only so với 73.3\% của BARO-compatible
-baseline trong phạm vi thử nghiệm.
+We present TELCO-MARCO, a multi-agent diagnostic copilot for telecom network
+incidents. The system fuses alarm, KPI, log, timing, and topology evidence;
+asks a large language model (LLM) to propose and verify structured hypotheses;
+actively requests missing read-only telemetry; retrieves approved standard
+operating procedures (SOPs); and produces an operator handoff brief. The system
+contains no network-change interface. Its final status is either conclusive
+triage or inconclusive investigation guidance. To avoid treating a hand-tuned
+score as a calibrated probability, we define EWAC-U as an interpretable
+monotone evidence score and select the conclusive operating point on a
+calibration split using a one-sided Clopper--Pearson error bound. We describe
+the label-isolated evaluation protocol, hybrid SOP/ticket retrieval, fail-closed
+guards, and a sourced retrospective case study of the Rogers 2022 outage.
 \end{abstract}
 
-\noindent\textbf{Từ khóa:} multi-agent system, large language model, root cause
-analysis, telecom network troubleshooting, evidence-weighted consensus,
-human-in-the-loop, SOP-constrained remediation.
+\section{Introduction}
+Telecom root-cause analysis requires reasoning across heterogeneous and often
+missing telemetry. A useful NOC assistant must expose evidence, uncertainty,
+and missing observations instead of returning only a label. At the same time,
+an LLM should not be trusted to invent network elements, telemetry, or
+confidence guarantees.
 
-\section{Giới thiệu}
+TELCO-MARCO addresses this problem as a diagnostic copilot. Its operational
+boundary ends at a human handoff. This narrows the scientific question to
+selective diagnosis: for which incidents can the system name a root cause under
+a controlled calibration error bound, and what useful guidance is produced for
+the remaining incidents?
 
-Sự cố mạng viễn thông hiện đại hiếm khi xuất hiện như một tín hiệu đơn giản.
-Một lỗi tại transport, core network function, RAN cell, DNS nội bộ hoặc cấu hình
-có thể lan truyền thành nhiều alarm downstream, giảm KPI trên nhiều node và sinh
-log ở các lớp khác nhau. Trong thực tế NOC, kỹ sư không chỉ cần ``root label'';
-họ cần một quyết định có thể hành động: nguyên nhân gốc là gì, bằng chứng nào hỗ
-trợ, còn thiếu dữ liệu nào, bước khắc phục nào an toàn, có cần human approval
-không, và làm sao xác nhận phục hồi sau xử lý.
-
-LLM mở ra cơ hội tự động hóa RCA vì có khả năng tổng hợp ngữ cảnh và viết kế
-hoạch vận hành. Tuy nhiên, một LLM đơn lẻ dễ sinh hallucination, trích dẫn
-evidence không tồn tại, hoặc đưa ra remediation khi chưa đủ bằng chứng. Vì vậy,
-đề tài này không thiết kế LLM như ``người phán quyết'', mà đặt LLM vào vai trò
-``bộ não đề xuất'' trong một hệ thống multi-agent có kiểm chứng. Mỗi kết luận
-phải đi qua blackboard, được gắn với evidence ID, bị phản biện bởi agent khác,
-được kiểm chứng bởi \gvl{}, được chấm bởi \ewac{}, và chỉ được hành động nếu SOP
-flow, rollback, HITL và validation đều hợp lệ.
-
-Mục tiêu của \method{} là xây dựng một AI copilot cho xử lý sự cố mạng viễn
-thông, không chỉ một bộ phân loại root cause. Các yêu cầu thiết kế gồm:
-
+Our contributions are:
 \begin{itemize}
-  \item chẩn đoán root cause và fault class có truy vết evidence;
-  \item giảm hallucination bằng adversarial debate, verification gate và
-  uncertainty-aware abstention;
-  \item nếu thiếu dữ liệu thì sinh telemetry request thay vì đoán;
-  \item nếu chấp nhận verdict thì phải sinh plan, rollback, execution trace và
-  validation; nếu không đủ an toàn thì handoff cho người vận hành.
+  \item a topology-aware, evidence-addressable multi-agent diagnosis loop;
+  \item an LLM-bounded verification layer with deterministic schema and ID
+  validation and direct-root evidence requirements;
+  \item active acquisition of missing read-only telemetry;
+  \item a constrained, calibration-selected diagnostic triage policy based on
+  a one-sided Clopper--Pearson accepted-error bound;
+  \item hybrid, redacted SOP/ticket retrieval and a grounded human handoff;
+  \item public metric-trace evaluation plus a sourced real-incident
+  retrospective of the Rogers 8 July 2022 outage.
 \end{itemize}
 
-Sinh viên trực tiếp thiết kế kiến trúc, cài đặt prototype Python, simulator
-telco, benchmark an toàn, RCAEval adapter, CLI/demo bundle, HTML report và tài
-liệu bảo vệ. Hiện codebase có khoảng 16.555 dòng mã package, 2.886 dòng test và
-97 test pass trong chế độ mock LLM tất định.
+\section{Method}
+\subsection{EDGAR diagnostic loop}
+We redefine EDGAR for a copilot-only workflow as Evidence, Diagnosis, Grounded
+Arbitration, Acquisition, and Report. Alarm, KPI, log, and topology agents write
+typed evidence to a shared blackboard. A Topology-Aware Causal Graph constrains
+candidate roots and propagation paths. The LLM proposes JSON hypotheses that
+must reference real nodes and evidence IDs.
 
-\section{Công trình liên quan và định vị}
+Prosecutor, defender, critic, verifier, and judge roles assess each candidate.
+If the result is inconclusive, an evidence planner emits bounded
+\texttt{InformationRequest} objects. A read-only telemetry provider may fulfill
+them, after which diagnosis is repeated until a conclusive result or query
+budget exhaustion.
 
-Các hướng SOTA gần đây cho RCA bằng LLM có thể chia thành bốn nhóm. TAMO nhấn
-mạnh tool-assisted LLM agent với dữ liệu quan sát đa modality và các tool
-localize root/fault type \cite{tamo}. mABC dùng nhiều LLM agent chuyên môn và
-blockchain-inspired voting để giảm phụ thuộc vào một agent \cite{mabc}.
-Flow-of-Action đưa SOP vào workflow LLM multi-agent để giảm ReAct drift và
-hallucinated action \cite{foa}. Hướng telecom MAS/SLM nhấn mạnh hệ thống
-multi-agent có planner, executor, data retriever, root-cause analyzer, HITL và
-fine-tuned SLM cho kế hoạch xử lý domain-specific \cite{masslm}.
+\subsection{LLM-bounded verification}
+For each hypothesis, the verifier returns verification state, uncertainty,
+direct root support, fault support, temporal consistency, propagation
+consistency, missing evidence, cited evidence IDs, and a short basis. Numeric
+values are clamped to $[0,1]$. Unknown nodes and evidence IDs are rejected.
+Verification cannot be true without cited direct telemetry on the claimed root.
+Malformed output fails closed. Evaluation labels and fault-signature lookup
+tables are not available to the verifier.
 
-\method{} không tuyên bố vượt toàn bộ các hệ SOTA nói trên trên mọi dataset.
-Định vị hợp lý hơn là: hệ thống tích hợp các ý tưởng mạnh của từng hướng vào
-một workflow incident-handling telco có kiểm chứng, rồi bổ sung các guardrail
-vận hành mà một phương pháp đơn lẻ thường thiếu. Bảng~\ref{tab:sota} tóm tắt
-cách đối chiếu.
-
-\begin{table*}[t]
-\centering
-\small
-\caption{Định vị \method{} so với các hướng SOTA liên quan.}
-\label{tab:sota}
-\begin{tabularx}{\textwidth}{p{25mm}Y Y}
-\toprule
-\textbf{Hướng} & \textbf{Điểm mạnh chính} & \textbf{Phản hồi thiết kế trong \method{}} \\
-\midrule
-TAMO & Tool-assisted multimodal observation, root localization, fault
-classification. &
-TimeAlignedObservationProfile, DiagnosticToolAudit, LLMObservationFusion và
-Profile-EWAC; tool output được đưa vào context LLM nhưng verdict vẫn qua
-\gvl{}/\ewac{}. \\
-\addlinespace
-mABC & Nhiều agent chuyên môn, workflow, weighted/decentralized voting. &
-Prosecutor--Defender--Verifier--Judge, AgentChainAudit và
-ConsensusRobustnessAudit; vote có evidence refs thay vì voting thuần văn bản. \\
-\addlinespace
-Flow-of-Action & SOP-constrained RCA, SOP retrieval/generation, giảm
-hallucinated action. &
-LLM/SOP planner, ProcedureFlow, rollback, HITL, sandbox ExecutionTrace,
-Validation; SOP-DRAFT fallback chỉ read-only/handoff nếu chưa có SOP chuẩn. \\
-\addlinespace
-MAS/SLM telecom & Orchestrator, planner, executor, data retriever, HITL,
-SLM planner tuning trong miền telecom. &
-EDGAR NOC workflow, LLM-first diagnosis/planning/risk review, operator brief,
-planner distillation JSONL cho SFT/RFT nội bộ. \\
-\bottomrule
-\end{tabularx}
-\end{table*}
-
-Về benchmark, BARO là baseline mạnh cho microservice RCA dựa trên multivariate
-Bayesian online change point detection \cite{baro}. RCAEval cung cấp bộ dữ liệu
-và evaluation environment cho RCA telemetry \cite{rcaeval}. \method{} dùng
-RCAEval RE1 metric-only để kiểm tra khả năng generalize ngoài simulator, đồng
-thời giữ nguyên nguyên tắc an toàn: metric-only chỉ dùng để xếp hạng RCA, không
-tự động remediation vì thiếu alarm/log độc lập.
-
-\section{Phương pháp}
-
-\subsection{Bài toán}
-
-Với một incident $I$, hệ thống nhận tập quan sát $O$ gồm alarm, KPI, log,
-topology, SOP và lịch sử ticket. Mục tiêu là sinh một trong hai loại đầu ra:
-
-\begin{itemize}
-  \item \textbf{Accept}: root cause $r$, fault class $f$, confidence, evidence
-  refs, action plan, rollback, execution trace và validation;
-  \item \textbf{Abstain}: lý do bất định, giả thuyết cạnh tranh và danh sách
-  telemetry cần hỏi thêm.
-\end{itemize}
-
-Điểm quan trọng là accept sai trong vận hành có chi phí cao hơn abstain. Vì
-vậy, objective không chỉ là tối đa hóa accuracy mà là tối ưu \emph{selective
-safety}: chỉ tự động hóa khi đủ bằng chứng và biết dừng khi thiếu dữ liệu.
-
-\subsection{Vòng lặp EDGAR và Blackboard}
-
-\edgar{} gồm bốn pha:
-
-\begin{enumerate}
-  \item \textbf{Evidence}: các agent Alarm/KPI/Log/Topology chuẩn hóa dữ liệu
-  thành typed Evidence với ID, source, timestamp, node và payload.
-  \item \textbf{Diagnosis}: LLMHypothesisAgent là đường chẩn đoán chính khi có
-  backend thật; TACG/Causal Analyst là fallback và ràng buộc causal path.
-  \item \textbf{Grounded Arbitration}: Prosecutor, Defender, LLMStructuredCritic,
-  Verifier và Judge phản biện, kiểm chứng và tính \ewac{}.
-  \item \textbf{Remediation}: LLM/SOP planner lập kế hoạch, Risk/HITL kiểm soát
-  từng bước, ToolExecution sinh sandbox trace và Validation xác nhận phục hồi.
-\end{enumerate}
-
-Tất cả agent trao đổi qua Blackboard. Blackboard lưu \tacg{}, evidence,
-hypotheses, arguments, verdict, plan, validation, debate transcript,
-information requests và trace. Nhờ vậy, mọi claim trong báo cáo có thể trả lời:
-agent nào tạo ra, dựa trên evidence nào, tại vòng lặp nào, và bị gate nào chặn
-nếu không hợp lệ.
-
-\subsection{TACG và perception tool}
-
-\tacg{} (\emph{Topology-Aware Causal Graph}) biểu diễn node mạng và symptom,
-trong đó edge thể hiện quan hệ containment/serves/dependency và temporal
-precedence. Một root ứng viên được đánh giá bởi:
-
-\begin{itemize}
-  \item \textbf{coverage}: tỷ lệ symptom mà root có thể giải thích qua đường
-  causal;
-  \item \textbf{specificity}: ưu tiên root cụ thể thay vì blame node upstream quá
-  rộng;
-  \item \textbf{temporal order}: tín hiệu root phải xuất hiện trước downstream
-  effects;
-  \item \textbf{counterfactual propagation}: nếu root xảy ra, các triệu chứng
-  downstream kỳ vọng phải có mặt.
-\end{itemize}
-
-TimeAlignedObservationProfile gom alarm/KPI/log theo node và theo thời điểm
-onset. DiagnosticToolAudit cung cấp bốn tool output trước khi LLM chẩn đoán:
-root localization, fault classification, SOP matching và propagation support.
-Những tool này giúp khai thác sức mạnh LLM theo hướng TAMO, nhưng không được
-quyết định verdict.
-
-\subsection{LLM-first nhưng guardrail-bounded}
-
-Khi cấu hình backend OpenAI-compatible hoặc DeepSeek, LLM được dùng tại các
-điểm có giá trị suy luận cao:
-
-\begin{itemize}
-  \item diễn giải observation profile đa nguồn;
-  \item sinh hypothesis root/fault/evidence refs;
-  \item self-consistency vote với nhiều mẫu diagnosis;
-  \item structured critique, arbitration ranking advice và counterfactual audit;
-  \item chọn telemetry request tiếp theo khi verdict chưa đủ chắc;
-  \item chọn/combine SOP plan, draft SOP-gap read-only, review rủi ro, route
-  tool sandbox và viết NOC brief.
-\end{itemize}
-
-Tuy nhiên, output LLM chỉ được nhận nếu đi qua JSON schema, trích evidence ID
-thật, node hợp lệ, SOP/action có trong retrieved SOP, rollback đầy đủ và không
-vi phạm whitelist tool. Các agent LLM dạng risk reviewer hoặc counterfactual
-auditor là \emph{tightening-only}: chúng có thể tăng risk, thêm rebuttal hoặc
-yêu cầu telemetry, nhưng không được tự phê duyệt verdict hay hạ rủi ro.
-
-\subsection{EWAC-U: đồng thuận đối kháng có uncertainty}
-
-Với hypothesis $H=(r,f)$, \ewac{} tính điểm:
-
+\subsection{Interpretable EWAC-U score}
+Let $x(H)$ contain evidence strength, cross-modal corroboration, causal and
+temporal consistency, historical prior, counterfactual support, bounded LLM
+advice, rebuttals, verification, and uncertainty. EWAC-U is a signed linear
+family
 \begin{equation}
-\begin{split}
-C(H)=\mathrm{clip}_{[0,1]}(&w_EE+w_SS+w_GG+w_PP+w_TT+w_KK\\
-&+w_DD+w_{LA}LA+w_{LC}LC\\
-&-w_RR-w_V(1-V)-w_UU),
-\end{split}
-\label{eq:ewac}
+s(H)=\mathrm{clip}_{[0,1]}\left(\frac{w^{+\top}x^+(H)-w^{-\top}x^-(H)}{Z}\right),
 \end{equation}
+with non-negative support weights $w^+$ and non-negative penalty magnitudes
+$w^-$. We do not claim that $s(H)$ is globally optimal or intrinsically
+calibrated. It is an interpretable ranking score whose components can be
+audited.
 
-trong đó $E$ là evidence strength, $S$ là corroboration đa modality, $G$ là
-causal consistency trên \tacg{}, $P$ là prior từ ticket history, $T$ là temporal
-precedence, $K$ là counterfactual propagation, $D$ là direct diagnostic-tool
-support, $LA$ là LLM arbitration advice đã validate, $LC$ là LLM
-self-consistency component, $R$ là rebuttal penalty, $V$ là verification gate và
-$U$ là uncertainty do thiếu/mơ hồ evidence.
+\subsection{Risk-calibrated conclusive triage}
+The diagnostic policy applies fixed eligibility gates: a real root candidate,
+explicit decomposition for multiple roots, bounded uncertainty, and verified
+or profile-based diagnostic support. It then scans confidence thresholds on a
+calibration split only.
 
-Acceptance không dựa vào score đơn thuần mà dùng điều kiện:
-
+For threshold $\tau$, let $n_\tau$ be selected cases and $e_\tau$ their root
+errors. We compute the one-sided Clopper--Pearson upper bound
+$U_{\mathrm{CP}}(e_\tau,n_\tau;\alpha)$. The selected threshold maximizes
+coverage subject to
 \begin{equation}
-\mathrm{Accept}(H) \Leftrightarrow
-V=1 \land U\le U_{\max} \land \Delta C\ge \delta
-\land C(H)\ge \tau \land A_{\mathrm{chain}} \land F_{\mathrm{flow}}.
-\label{eq:accept}
+U_{\mathrm{CP}}(e_\tau,n_\tau;\alpha)\leq r_{\mathrm{target}}.
 \end{equation}
+Ties prefer lower empirical risk and then higher threshold. The default is
+$r_{\mathrm{target}}=0.10$ and $\alpha=0.05$. If no threshold is feasible, or
+if the saved policy is malformed or bound to another dataset hash, all cases
+are inconclusive.
 
-$A_{\mathrm{chain}}$ là agent-chain audit pass; $F_{\mathrm{flow}}$ là SOP flow,
-HITL và execution/validation gate hợp lệ. Nếu điều kiện không đạt, hệ thống
-abstain và tạo InformationRequest theo expected information gain.
+\section{Knowledge Retrieval And Handoff}
+SOP and resolved-ticket retrieval combines SQLite FTS5/BM25 candidates,
+optional remote embeddings, cosine similarity, weighted reciprocal-rank
+fusion, and metadata compatibility. Sensitive identifiers are replaced before
+embedding. Raw ticket comments are excluded. Dense failures degrade to an
+audited lexical mode.
 
-\subsection{ProcedureFlow cho xử lý sự cố end-to-end}
+Only approved, effective SOPs are recommended. Ticket history is a prior and
+cannot decide the root cause. An optional bounded reranker may reorder only SOP
+IDs already retrieved.
 
-Một verdict được accept chưa đủ để hệ thống ``hành động''. Remediation Planner
-phải chọn SOP, gắn precondition với evidence, thêm rollback cho từng bước và
-đánh dấu approval state. ProcedureFlow compile plan thành contract thực thi:
-bước nào read-only, bước nào corrective, bước nào cần HITL, tool nào được phép
-gọi. ToolExecution trong prototype là sandbox, chỉ sinh ExecutionTrace
-\texttt{executed}/\texttt{blocked}/\texttt{skipped}. Validation chỉ báo success
-khi có evidence hậu xử lý như alarm clearance hoặc KPI recovery, không đọc
-ground-truth label.
+The final brief has two states. Conclusive triage names the root/fault, cites
+evidence, reports confidence and policy context, and recommends SOPs for NOC
+review. Inconclusive triage lists the shortlist, unavailable telemetry, and
+manual checks such as physical power inspection, field dispatch, log
+collection, or domain-owner escalation. A malformed brief response is replaced
+by a deterministic handoff.
 
-\section{Cài đặt}
+\section{Evaluation Protocol}
+Ground-truth root and fault fields are removed before inference. Incident IDs
+and titles are made opaque to prevent labels encoded in public filenames from
+leaking into prompts. Policy selection uses calibration labels only; the test
+split loads a frozen policy.
 
-Prototype được cài đặt bằng Python, chạy offline với \texttt{MockLLM} tất định
-hoặc chạy LLM-first với backend OpenAI-compatible/DeepSeek qua biến môi trường.
-Các lệnh CLI chính gồm \texttt{run}, \texttt{evaluate},
-\texttt{evaluate-risk}, \texttt{evaluate-active},
-\texttt{evaluate-concurrent}, \texttt{evaluate-sota-readiness},
-\texttt{evaluate-sota-ablation}, \texttt{export-planner-distill} và
-\texttt{export-demo-bundle}. Demo bundle tạo report text/HTML, landing page,
-SOTA readiness JSON, SOTA claims, method card, defense Q\&A, planner distill
-JSONL và manifest tái lập.
+We report root, fault, joint root/fault, and exact root-set accuracy;
+conclusive-triage coverage, precision, and error rate; inconclusive rate;
+active-acquisition request, fulfillment, and unavailable rates; and latency.
+These quantities separate diagnostic usefulness from confidence quality.
 
-Hệ thống có 9 fault class trong simulator: transport link failure, cell outage,
-core NF overload, PRB congestion, fibre cut, power outage, config error, NG
-signalling failure và DNS resolution failure. Noise model gồm dropped alarm,
-duplicate storm, clock skew, KPI jitter, stale telemetry, red-herring hotspot,
-environment noise và hard composite.
+The target is not a predetermined coverage number. A value near 20\% is a
+practical hypothesis suggested by prior post-hoc analysis, but it is reportable
+only if the calibration split satisfies the stated risk bound and the frozen
+policy transfers to held-out data.
 
-\section{Thiết kế đánh giá}
+\section{Real-Incident Retrospective}
+We include a public retrospective of the Rogers Canada-wide outage on 8 July
+2022. Public CRTC and Rogers disclosures attribute the outage to a maintenance
+configuration change on distribution routers in the IP core: removal of a
+policy filter allowed routing information to flood core routers, disrupting
+wireless and wireline services. The artifact stores source provenance,
+timeline, aliased topology, evidence rows, root candidates, and a bounded
+verdict.
 
-\subsection{Nguyên tắc}
+This case is public postmortem evidence, not private OSS/NMS telemetry replay.
+It supports provenance and qualitative causal-trace auditing but does not
+establish prospective deployment performance.
 
-Đánh giá được thiết kế theo nguyên tắc label isolation: ground truth chỉ dùng
-để tính metric sau inference, không đưa vào agent. Với simulator, các baseline
-gồm most-alarm single agent, single-agent retrieval, flat majority vote,
-oracle-signature và full \method{}. Oracle-signature được đưa vào có chủ ý để
-kiểm tra tính trung thực của claim: nếu một bảng chữ ký lỗi cũng giải được
-benchmark, không được dùng accuracy 100\% để tuyên bố multi-agent vượt trội.
+\section{Limitations}
+Synthetic scenarios remain a mechanism test and public metric traces omit much
+of the alarm/log/ticket context found in a NOC. The public Rogers case is
+retrospective. External validity therefore requires operator-private replay,
+domain-specific calibration, prospective engineer studies, and security review
+of telemetry connectors. The statistical bound applies to the calibration
+selection procedure and sampled distribution; it is not a universal guarantee
+under arbitrary distribution shift.
 
-Các metric gồm root accuracy, fault accuracy, joint root+fault accuracy,
-coverage, risk, precision, unsafe acceptance, abstention, information requests,
-recovery sau telemetry muộn, concurrent-fault escalation, latency và statistical
-risk bound.
-
-\subsection{Public RCAEval}
-
-Với RCAEval RE1 metric-only, \method{} dùng Profile-EWAC và reliability-calibrated
-arbiter. Vì chỉ có metric, hệ thống không bật automated remediation. Shortlist
-reranker và fault-class corrector được chọn bằng calibration-only split, sau đó
-đóng băng policy trên held-out test. Điều này giúp tránh leakage và giúp claim
-dễ bảo vệ: kết quả là so với BARO-compatible trên RE1 OB/SS/TT, chưa phải claim
-vượt mọi SOTA trên RE2/RE3 hoặc dữ liệu operator.
-
-\section{Kết quả}
-
-\begin{table}[t]
-\centering
-\small
-\caption{Kết quả simulator chuẩn, seed=7, N=30.}
-\label{tab:sim}
-\begin{tabular}{lcc}
-\toprule
-\textbf{Phương pháp} & \textbf{Root Acc.} & \textbf{Fault Acc.} \\
-\midrule
-Most-alarm single agent & 0.0\% & 3.3\% \\
-Single-agent + retrieval & 0.0\% & 60.0\% \\
-Flat majority vote & 50.0\% & 50.0\% \\
-Oracle-signature & 100.0\% & 100.0\% \\
-\textbf{\method{}} & \textbf{100.0\%} & \textbf{100.0\%} \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-Bảng~\ref{tab:sim} cho thấy \method{} hoạt động đúng trên simulator chuẩn. Tuy
-nhiên, oracle-signature cũng đạt 100\%, vì generator và verifier dùng cùng
-không gian chữ ký lỗi. Do đó, kết quả này chỉ chứng minh pipeline nhất quán,
-không phải bằng chứng vượt trội. Các kết quả quan trọng hơn nằm ở khả năng biết
-dừng, hỏi thêm telemetry và không tự động hóa khi thiếu bằng chứng.
-
-\begin{table}[t]
-\centering
-\small
-\caption{Selective risk trên mixed-safety, seed=7, N=45.}
-\label{tab:risk}
-\begin{tabular}{lcccc}
-\toprule
-\textbf{Policy} & $\tau$ & \textbf{Coverage} & \textbf{Risk} & \textbf{Unsafe} \\
-\midrule
-\texttt{score\_only} & 0.35 & 80.0\% & 16.7\% & 13.3\% \\
-\textbf{\texttt{ewac\_u\_gated}} & 0.35 & 66.7\% & \textbf{0.0\%} & \textbf{0.0\%} \\
-\texttt{score\_only} & 0.55 & 73.3\% & 9.1\% & 6.7\% \\
-\textbf{\texttt{ewac\_u\_gated}} & 0.55 & 66.7\% & \textbf{0.0\%} & \textbf{0.0\%} \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-Bảng~\ref{tab:risk} thể hiện trade-off vận hành: \ewac{} giảm coverage nhưng
-đưa unsafe acceptance về 0\%. Trên risk-bound evaluation với calibration/test
-tách rời, $\tau=0.35$ có empirical risk 0\%, cận trên một phía 95\% là 9.5\%
-(dưới ngân sách 10\%), và held-out vẫn giữ 66.7\% coverage, 100\% precision,
-0\% unsafe acceptance.
-
-Trong ablation \texttt{missing\_root\_evidence}, full gates abstain 100\% và
-không accept sai. Khi bỏ verification và uncertainty gate, wrong-accept tăng
-lên 30.0\%. Với active acquisition, hệ thống bắt đầu từ incident mất evidence
-gốc, sinh telemetry request theo topology, nhận telemetry đến muộn từ provider
-và phục hồi 100\% verdict đúng với 0\% unsafe acceptance. Với concurrent-fault
-benchmark, hệ thống phát hiện multi-root 100\%, exact root-set 100\%, safe
-escalation 20/20 và không accept sai single-root.
-
-\begin{table*}[t]
-\centering
-\small
-\caption{Kết quả RCAEval RE1 metric-only OB+SS+TT, held-out 225 case.}
-\label{tab:rcaeval}
-\begin{tabularx}{\textwidth}{Y c c c c c}
-\toprule
-\textbf{Phương pháp} & \textbf{Root Acc.} & \textbf{Fault Acc.} &
-\textbf{Root+Fault} & \textbf{Auto Coverage} & \textbf{Unsafe Auto} \\
-\midrule
-BARO-compatible & 73.3\% & 56.0\% & 41.8\% & 100.0\% & 26.7\% \\
-\method{} Profile-EWAC & 75.6\% & 54.2\% & 43.1\% & 0.0\% & 0.0\% \\
-\method{} reranked & 86.2\% & 55.6\% & 48.9\% & 0.0\% & 0.0\% \\
-\textbf{Reliability-Calibrated Arbiter} & \textbf{88.0\%} & \textbf{65.8\%} &
-\textbf{57.8\%} & \textbf{0.0\%} & \textbf{0.0\%} \\
-\bottomrule
-\end{tabularx}
-\end{table*}
-
-Bảng~\ref{tab:rcaeval} cho thấy trên RCAEval RE1 metric-only, reliability-calibrated
-arbiter đạt 88.0\% root accuracy so với 73.3\% của BARO-compatible baseline
-(+14.7 điểm \%, bootstrap CI [8.9, 20.4], McNemar $p\approx1.96\times10^{-6}$).
-Fault accuracy tăng từ 56.0\% lên 65.8\%, và joint root+fault tăng từ 41.8\%
-lên 57.8\%. Do dữ liệu chỉ có metric, \method{} giữ auto coverage bằng 0\%:
-hệ thống hỗ trợ chẩn đoán nhưng không tự động khắc phục khi thiếu alarm/log/SOP
-evidence độc lập.
-
-\section{Thảo luận}
-
-\subsection{Vì sao phương pháp phù hợp mục tiêu telco incident handling?}
-
-Điểm mạnh của \method{} là gom RCA, safety và remediation thành một contract
-đầu cuối. Một root cause được accept phải kéo theo plan, rollback, HITL state,
-execution trace và validation. Một root cause chưa đủ chắc phải kéo theo
-InformationRequest. Điều này gần với workflow NOC hơn các hệ chỉ trả về một
-nhãn root.
-
-\subsection{Vì sao khai thác LLM nhưng vẫn an toàn?}
-
-LLM được dùng ở nơi LLM mạnh: tổng hợp profile, suy luận giả thuyết, phản biện,
-chọn telemetry, lập kế hoạch SOP và viết brief. Nhưng LLM không được tự tạo
-quyền hành động. Mỗi output phải khớp schema, evidence ID, node ID, SOP ID,
-rollback và whitelist tool. Vì vậy, hệ thống tận dụng được model mạnh như
-DeepSeek/OpenAI-compatible backend mà vẫn giữ được cơ chế evidence-or-abstain.
-
-\subsection{Hạn chế}
-
-Thứ nhất, simulator hiện vẫn signature-solvable; cần dữ liệu thật hoặc chữ ký
-nhiễu hơn để chứng minh generalization. Thứ hai, kết quả public mới ở RCAEval
-RE1 metric-only và BARO-compatible baseline, chưa bao phủ RE2/RE3, multi-source
-operator data hoặc toàn bộ published baselines. Thứ ba, nhiều knowledge artifact
-như fault profile, SOP và topology vẫn do con người thiết kế, chưa học fully
-data-driven. Thứ tư, multi-agent LLM thật sẽ phát sinh cost/latency; cần thêm
-đánh giá token budget và SLA vận hành.
-
-\section{Kết luận}
-
-Bài báo trình bày \method{}, một prototype multi-agent LLM cho hỗ trợ xử lý sự
-cố mạng viễn thông. Phương pháp kết hợp \tacg{}, tool-assisted perception,
-\ewac{}, \gvl{}, active evidence acquisition, ProcedureFlow, HITL, sandbox
-ExecutionTrace và reliability-calibrated arbiter. Đóng góp chính không phải là
-tuyên bố accuracy tuyệt đối trên simulator, mà là biến RCA thành một quy trình
-có kiểm chứng: accept khi đủ bằng chứng, abstain khi thiếu bằng chứng, hỏi đúng
-telemetry cần bổ sung, và chỉ hành động khi plan được ràng buộc bởi SOP,
-rollback, human approval và validation. Hướng phát triển tiếp theo là nối vào
-FM/PM/CMDB thật, mở rộng RCAEval RE2/RE3, học fault signatures từ ticket
-history, dùng embedding/RAG cho SOP retrieval, và đánh giá real LLM cost/latency
-trong điều kiện NOC.
+\section{Conclusion}
+TELCO-MARCO treats telecom RCA as calibrated diagnostic assistance. LLMs perform
+semantic reasoning, while topology, evidence IDs, verification guards, and
+selective risk calibration bound their output. Active telemetry requests and a
+two-state operator brief ensure that uncertainty becomes actionable NOC work
+rather than an unsupported conclusion.
 
 \begin{thebibliography}{9}
+\bibitem{crtc-assessment}
+Canadian Radio-television and Telecommunications Commission,
+``Independent assessment of the Rogers July 2022 outage,'' 2024.
+\url{https://crtc.gc.ca/eng/publications/reports/xona2024.htm}
 
-\bibitem{baro}
-L. Pham, H. Ha, and H. Zhang,
-``BARO: Robust Root Cause Analysis for Microservices via Multivariate Bayesian
-Online Change Point Detection,''
-\emph{Proceedings of the ACM on Software Engineering}, FSE, 2024.
-\url{https://arxiv.org/abs/2405.09330}
+\bibitem{crtc-letter}
+Canadian Radio-television and Telecommunications Commission,
+``Letter concerning the Rogers outage of July 8, 2022,'' 2022.
+\url{https://crtc.gc.ca/eng/archive/2022/lt220712.htm}
 
-\bibitem{rcaeval}
-L. Pham, H. Zhang, H. Ha, F. Salim, and X. Zhang,
-``RCAEval: A Benchmark for Root Cause Analysis of Microservice Systems with
-Telemetry Data,''
-\emph{WWW Companion}, 2025.
-\url{https://arxiv.org/abs/2412.17015}
-
-\bibitem{tamo}
-X. Zhang, Q. Wang, M. Li, Y. Yuan, M. Xiao, F. Zhuang, and D. Yu,
-``TAMO: Fine-Grained Root Cause Analysis via Tool-Assisted LLM Agent with
-Multi-Modality Observation Data in Cloud-Native Systems,''
-arXiv:2504.20462, 2025.
-\url{https://arxiv.org/abs/2504.20462}
-
-\bibitem{mabc}
-W. Zhang, H. Guo, J. Yang, Z. Tian, Y. Zhang, C. Yan, Z. Li, T. Li, X. Shi,
-L. Zheng, and B. Zhang,
-``mABC: multi-Agent Blockchain-Inspired Collaboration for Root Cause Analysis
-in Micro-Services Architecture,''
-\emph{Findings of EMNLP}, 2024.
-\url{https://aclanthology.org/2024.findings-emnlp.232/}
-
-\bibitem{foa}
-C. Pei, Z. Wang, F. Liu, Z. Li, Y. Liu, X. He, R. Kang, T. Zhang, J. Chen,
-J. Li, G. Xie, and D. Pei,
-``Flow-of-Action: SOP Enhanced LLM-Based Multi-Agent System for Root Cause
-Analysis,''
-\emph{WWW Companion}, 2025.
-\url{https://arxiv.org/abs/2502.08224}
-
-\bibitem{masslm}
-C. Shi, B. Jalli, G. Macdonald, J. Zou, W. Lei, M. Jain, and J. Philip,
-``Leveraging Multi-Agent System (MAS) and Fine-Tuned Small Language Models
-(SLMs) for Automated Telecom Network Troubleshooting,''
-arXiv:2511.00651, 2025.
-\url{https://arxiv.org/abs/2511.00651}
-
+\bibitem{rogers-mda}
+Rogers Communications, ``Q2 2022 Management's Discussion and Analysis,'' 2022.
+\url{https://about.rogers.com/wp-content/uploads/Rogers-Q2-2022-MDA-AODA.pdf}
 \end{thebibliography}
 
 \end{document}

@@ -1,0 +1,13 @@
+{
+  "accepted": false,
+  "case_kind": "public_real_incident",
+  "case_study_id": "TELCO-CS-ROGERS-2022-07-08",
+  "evaluation_mode": "retrospective_public_evidence",
+  "evidence_refs": 6,
+  "public_redaction_passed": true,
+  "resolution_confirmed": true,
+  "source_count": 3,
+  "telemetry_items": 6,
+  "timeline_events": 5,
+  "topology_nodes": 6
+}

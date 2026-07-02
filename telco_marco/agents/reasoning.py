@@ -1,50 +1,48 @@
 """Reasoning agents: causal analysis, hypothesis generation, debate, verification."""
 from __future__ import annotations
 
+import json
 import math
 import re
-from typing import Dict, List, Set
+from typing import Any, Dict, List, Optional, Set
 
 from telco_marco.core.blackboard import Blackboard
 from telco_marco.core.schemas import (Argument, Domain, Evidence, EvidenceKind,
                                       Hypothesis, InformationRequest)
-from telco_marco.data.generator import FAULT_PROFILES, Incident
+from telco_marco.data.generator import Incident
+from telco_marco.llm.backend import (LLMBackend, LLMConfigurationError,
+                                     LLMRequestError)
 
 
-# crude mapping from root alarm signatures -> fault class (domain knowledge)
-FAULT_CLASS_BY_ALARM = {
-    "LinkDown": "transport_link_failure",
-    "RemoteNodeUnreachable": "transport_link_failure",
-    "CellDown": "cell_outage",
-    "NFOverload": "core_nf_overload",
-    "RegistrationFailure": "core_nf_overload",
-    "HighPRBUtilization": "prb_congestion",
-    # new fault classes
-    "LossOfSignal": "fibre_cut",
-    "RemoteLinkDown": "fibre_cut",
-    "PowerFailure": "power_outage",
-    "NodeUnreachable": "power_outage",
-    "ConfigMismatch": "config_error",
-    "S1NGSetupFailure": "s1_ng_signalling_failure",
-    "CellBarred": "s1_ng_signalling_failure",
-    "DNSResolutionFailure": "dns_resolution_failure",
-    "ServiceUnreachable": "dns_resolution_failure",
+LLM_VERIFICATION_SYSTEM_PROMPT = """\
+You are the LLM BOUNDED VERIFIER in a telecom NOC multi-agent RCA system.
+Verify or reject one candidate root-cause hypothesis using only the supplied
+blackboard evidence, topology and observation profile. Do not use outside fault
+signature tables, ground-truth labels, or invented telemetry.
+
+Return ONLY a JSON object:
+{
+  "verified": false,
+  "uncertainty": 1.0,
+  "root_signal_present": false,
+  "fault_class_supported": false,
+  "propagation_consistency": 0.0,
+  "temporal_consistency": 0.0,
+  "missing_evidence": ["specific observation needed"],
+  "evidence_refs": ["ev-..."],
+  "verification_basis": "short grounded rationale",
+  "automation_eligible": false
 }
 
-ROOT_SIGNATURE_BY_FAULT = {
-    fault_class: profile["root_alarm"][0]
-    for fault_class, profile in FAULT_PROFILES.items()
-}
-
-ROOT_LOG_SIGNATURE_BY_FAULT = {
-    fault_class: profile["root_log"]
-    for fault_class, profile in FAULT_PROFILES.items()
-}
-
-DOWNSTREAM_SIGNATURE_BY_FAULT = {
-    fault_class: profile["down_alarm"][0]
-    for fault_class, profile in FAULT_PROFILES.items()
-}
+Rules:
+- Cite only evidence IDs supplied in the input.
+- A verified hypothesis must cite direct telemetry on the claimed root node.
+- automation_eligible should be true only when direct root alarm or log evidence
+  supports the claim; metric-only cases can still be useful but are not
+  automation eligible.
+- If evidence is insufficient or ambiguous, set verified=false and raise
+  uncertainty instead of guessing.
+"""
 
 
 def _modalities(evidence) -> Set[EvidenceKind]:
@@ -205,12 +203,10 @@ class CausalAnalystAgent:
 class HypothesisGeneratorAgent:
     """Emits competing, evidence-grounded, falsifiable hypotheses.
 
-    Fault-class inference is *hybrid*, not purely hard-coded:
-      1. Fast path: the alarm-signature anchor on the candidate node.
-      2. Generalization: KnowledgeBase.infer_fault_class scores the observed
-         evidence against SOP/ticket text, covering signatures not in the lookup.
-      3. Cross-check: if a KB store is available and the two disagree, the
-         anchored class wins but the KB suggestion is logged for auditability.
+    This legacy deterministic generator is retained as a fallback/test utility,
+    but it no longer maps alarm or log signatures to fault classes. Runtime
+    diagnosis is LLM-first, and this fallback only uses metric-family hints plus
+    lexical KB evidence.
     """
     name = "hypothesis_generator"
 
@@ -218,28 +214,6 @@ class HypothesisGeneratorAgent:
         self.kb = kb
 
     def _anchor_fault_class(self, bb: Blackboard, node: str) -> str:
-        for ev in bb.evidence.values():
-            if ev.node_ref == node and ev.kind == EvidenceKind.ALARM:
-                fc = FAULT_CLASS_BY_ALARM.get(ev.payload.get("type", ""))
-                if fc:
-                    return fc
-        # Alarm loss can leave a highly characteristic root ERROR log. Match it
-        # against fault profiles before falling back to lexical KB retrieval.
-        best_fc, best_score = "", 0.0
-        for ev in bb.evidence.values():
-            if (
-                ev.node_ref == node and ev.kind == EvidenceKind.LOG
-                and ev.payload.get("severity") == "ERROR"
-            ):
-                template = ev.payload.get("template", "")
-                for fc, signature in ROOT_LOG_SIGNATURE_BY_FAULT.items():
-                    score = _text_similarity(template, signature)
-                    if score > best_score:
-                        best_fc, best_score = fc, score
-        if best_score >= 0.35:
-            return best_fc
-        # Generic profile branch: infer the root-cause indicator from the
-        # strongest persistent metric shift on the candidate itself.
         profile_evidence = [
             ev for ev in bb.evidence.values()
             if ev.node_ref == node
@@ -268,12 +242,7 @@ class HypothesisGeneratorAgent:
         anchored = self._anchor_fault_class(bb, node)
         kb_fc = self._kb_fault_class(bb, refs or [])
         if anchored != "unknown_fault":
-            if kb_fc and kb_fc != anchored:
-                bb.log("DIAGNOSIS", self.name,
-                       f"fault-class cross-check on {node}: anchor={anchored}, "
-                       f"KB-evidence={kb_fc} (using anchor)")
             return anchored
-        # anchor failed (e.g. unknown alarm signature) -> fall back to KB inference
         if kb_fc:
             bb.log("DIAGNOSIS", self.name,
                    f"fault-class for {node} inferred from KB evidence: {kb_fc}")
@@ -377,293 +346,307 @@ class DefenderAgent:
 
 
 class VerifierAgent:
-    """Grounded Verification Layer (GVL).
+    """LLM-bounded Grounded Verification Layer (GVL).
 
-    Verification is fault-class aware: a generic critical/major alarm is not
-    enough. The candidate must own the expected root signature, be supported by
-    independent telemetry modalities, and exhibit a causally consistent
-    downstream propagation pattern. Missing observations become explicit
-    uncertainty instead of being silently interpreted as negative evidence.
+    The LLM judges whether a hypothesis is supported by supplied evidence. Code
+    remains the boundary: it validates schema, node/evidence IDs, clamps scores,
+    requires cited direct root telemetry for verified=True, and fails closed.
     """
     name = "verifier"
 
-    def _verify_profile(
+    def __init__(
+        self,
+        backend: Optional[LLMBackend] = None,
+        strict: bool = False,
+    ):
+        self.backend = backend
+        self.strict = bool(strict)
+
+    @staticmethod
+    def _json_object(raw: str) -> Dict[str, Any]:
+        text = (raw or "").strip()
+        if text.startswith("```"):
+            lines = text.splitlines()
+            text = "\n".join(
+                lines[1:-1] if lines and lines[-1].strip() == "```"
+                else lines[1:]
+            )
+        start, end = text.find("{"), text.rfind("}")
+        if start < 0 or end < start:
+            return {}
+        try:
+            obj = json.loads(text[start:end + 1])
+            return obj if isinstance(obj, dict) else {}
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return {}
+
+    @staticmethod
+    def _clamp(value: Any, default: float = 0.0) -> float:
+        try:
+            return round(max(0.0, min(1.0, float(value))), 4)
+        except (TypeError, ValueError):
+            return default
+
+    @staticmethod
+    def _clean_list(value: Any, limit: int = 8) -> List[str]:
+        if not isinstance(value, list):
+            return []
+        out: List[str] = []
+        for item in value:
+            text = str(item).strip()
+            if text and text not in out:
+                out.append(text[:240])
+            if len(out) >= limit:
+                break
+        return out
+
+    @staticmethod
+    def _profile_based(bb: Blackboard, h: Hypothesis, inc: Incident) -> bool:
+        if inc.meta.get("profile_verification"):
+            return True
+        root_evidence = [
+            ev for ev in bb.evidence_for(h.evidence_refs)
+            if ev.node_ref == h.root_node
+        ]
+        has_metric_profile = any(
+            ev.node_ref == h.root_node
+            and ev.kind == EvidenceKind.KPI
+            and (
+                ev.payload.get("metric_family")
+                or float(ev.payload.get("anomaly_score", 0.0)) > 0.0
+            )
+            for ev in root_evidence
+        )
+        has_direct_alarm_or_log = any(
+            ev.kind in {EvidenceKind.ALARM, EvidenceKind.LOG}
+            for ev in root_evidence
+        )
+        return has_metric_profile and not has_direct_alarm_or_log
+
+    @staticmethod
+    def _context(bb: Blackboard, h: Hypothesis, inc: Incident) -> str:
+        evidence_rows = []
+        for ev in bb.evidence.values():
+            evidence_rows.append({
+                "id": ev.id,
+                "kind": ev.kind.value,
+                "node": ev.node_ref,
+                "summary": ev.summary[:220],
+                "strength": ev.strength,
+                "severity": ev.payload.get("severity", ""),
+                "t": ev.payload.get("t"),
+                "metric_family": ev.payload.get("metric_family", ""),
+                "anomaly_score": ev.payload.get("anomaly_score", 0.0),
+                "persistence": ev.payload.get("persistence", 0.0),
+            })
+        evidence_rows.sort(
+            key=lambda row: (
+                0 if row["id"] in set(h.evidence_refs) else 1,
+                0 if row["node"] == h.root_node else 1,
+                row["t"] if row["t"] is not None else 10**9,
+            )
+        )
+        topology_edges = []
+        downstream_nodes: List[str] = []
+        symptom_nodes: List[str] = []
+        if bb.tacg:
+            downstream_nodes = bb.tacg.topology.downstream(h.root_node)[:20]
+            symptom_nodes = list(bb.tacg.symptom_nodes())
+            for parent, children in bb.tacg.topology.children.items():
+                for child in children:
+                    topology_edges.append({"parent": parent, "child": child})
+        profile_rows = []
+        if bb.observation_profile:
+            for node in bb.observation_profile.nodes[:16]:
+                profile_rows.append({
+                    "node": node.node_ref,
+                    "role_hint": node.role_hint,
+                    "fused_score": node.fused_score,
+                    "first_seen": node.first_seen,
+                    "last_seen": node.last_seen,
+                    "modalities": node.modality_counts,
+                    "metric_family": node.dominant_metric_family,
+                    "downstream_support": node.downstream_support,
+                    "evidence_refs": node.evidence_refs[:8],
+                })
+        return json.dumps(
+            {
+                "incident_id": inc.incident_id,
+                "hypothesis": {
+                    "id": h.id,
+                    "root_node": h.root_node,
+                    "fault_class": h.fault_class,
+                    "statement": h.statement,
+                    "falsification_test": h.falsification_test,
+                    "evidence_refs": h.evidence_refs[:20],
+                },
+                "valid_nodes": (
+                    list(bb.tacg.topology.elements.keys()) if bb.tacg else []
+                ),
+                "symptom_nodes": symptom_nodes,
+                "downstream_nodes": downstream_nodes,
+                "topology_edges": topology_edges[:120],
+                "evidence": evidence_rows[:60],
+                "time_aligned_observation_profile": profile_rows,
+                "profile_based": VerifierAgent._profile_based(bb, h, inc),
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+
+    def _fail_closed(
         self,
         bb: Blackboard,
         h: Hypothesis,
         inc: Incident,
+        reason: str,
+        raise_on_error: bool = False,
     ) -> bool:
-        root_points = [
-            point for point in inc.kpis
-            if point.ne_id == h.root_node and point.anomaly_score > 0.0
-        ]
-        if not root_points:
-            h.verified = False
-            h.uncertainty = 1.0
-            h.missing_evidence = [
-                f"persistent pre/post metric shift on {h.root_node}"
-            ]
-            h.verification_details = {
-                "profile_based": True,
-                "root_profile_present": False,
-                "propagation_consistency": 0.0,
-                "temporal_consistency": 0.0,
-            }
-            return False
-
-        strongest = max(
-            root_points,
-            key=lambda point: (
-                point.anomaly_score * (0.5 + 0.5 * point.persistence)
-            ),
-        )
-        root_signal = (
-            strongest.anomaly_score >= 3.0
-            and strongest.persistence >= 0.10
-        )
-        family_match = (
-            h.fault_class == strongest.metric_family
-            or h.fault_class == "unknown_fault"
-        )
-        corroborated = (
-            strongest.persistence >= 0.25
-            or sum(
-                point.anomaly_score >= 3.0
-                and point.persistence >= 0.10
-                for point in root_points
-            ) >= 2
-        )
-
-        descendants = set(bb.tacg.topology.downstream(h.root_node))
-        symptomatic_descendants = bb.tacg.symptom_nodes() & descendants
-        descendant_points = [
-            point for point in inc.kpis
-            if point.ne_id in symptomatic_descendants
-            and point.anomaly_score >= 3.0
-            and point.persistence >= 0.10
-        ]
-        temporally_consistent = [
-            point for point in descendant_points if point.t >= strongest.t
-        ]
-        if not descendants or not symptomatic_descendants:
-            propagation_consistency = 1.0
-        else:
-            propagated_nodes = {
-                point.ne_id for point in temporally_consistent
-            }
-            propagation_consistency = (
-                len(propagated_nodes) / len(symptomatic_descendants)
-            )
-        temporal_consistency = (
-            1.0
-            if not descendant_points
-            or all(point.t >= strongest.t for point in descendant_points)
-            else 0.0
-        )
-        propagation_ok = (
-            not descendants
-            or propagation_consistency > 0.0
-            or bb.tacg.coverage(h.root_node) < 0.25
-        )
-        verified = bool(
-            root_signal
-            and family_match
-            and corroborated
-            and propagation_ok
-            and temporal_consistency == 1.0
-        )
-        h.verified = verified
-
-        anomaly_certainty = min(
-            1.0,
-            math.log1p(max(0.0, strongest.anomaly_score))
-            / math.log1p(20.0),
-        )
-        certainty = (
-            0.45 * anomaly_certainty
-            + 0.25 * min(1.0, strongest.persistence)
-            + 0.15 * float(family_match)
-            + 0.15 * min(1.0, propagation_consistency)
-        )
-        h.uncertainty = round(max(0.0, 1.0 - certainty), 4)
-        missing = []
-        if not root_signal:
-            missing.append("a sufficiently strong persistent root metric shift")
-        if not family_match:
-            missing.append("fault-family agreement with the strongest root metric")
-        if not corroborated:
-            missing.append("persistent samples or a second root metric channel")
-        if not propagation_ok:
-            missing.append("topology-consistent downstream impact")
-        if temporal_consistency == 0.0:
-            missing.append("root-before-effect profile onset")
-        h.missing_evidence = missing
+        h.verified = False
+        h.uncertainty = 1.0
+        h.missing_evidence = [reason]
         h.verification_details = {
-            "profile_based": True,
-            "automation_eligible": any(
-                evidence.node_ref == h.root_node
-                and evidence.kind in (EvidenceKind.ALARM, EvidenceKind.LOG)
-                for evidence in bb.evidence_for(h.evidence_refs)
-            ),
-            "root_profile_present": root_signal,
-            "root_metric": strongest.kpi,
-            "root_metric_family": strongest.metric_family,
-            "root_anomaly_score": round(strongest.anomaly_score, 3),
-            "root_persistence": round(strongest.persistence, 3),
-            "family_match": family_match,
-            "propagation_consistency": round(propagation_consistency, 3),
-            "temporal_consistency": round(temporal_consistency, 3),
+            "llm_based": True,
+            "profile_based": self._profile_based(bb, h, inc),
+            "root_signal_present": False,
+            "fault_class_supported": False,
+            "automation_eligible": False,
+            "propagation_consistency": 0.0,
+            "temporal_consistency": 0.0,
+            "verification_basis": reason,
+            "evidence_refs": [],
         }
+        bb.log("GROUNDED_ARBITRATION", self.name, f"LLM verification rejected: {reason}")
+        if raise_on_error or self.strict:
+            raise LLMRequestError(f"LLM verification failed: {reason}")
+        return False
+
+    def _validate(
+        self,
+        obj: Dict[str, Any],
+        bb: Blackboard,
+        h: Hypothesis,
+        inc: Incident,
+    ) -> bool:
+        if not obj:
+            return self._fail_closed(bb, h, inc, "invalid or empty verifier JSON")
+
+        valid_refs = [
+            str(ref) for ref in obj.get("evidence_refs", [])
+            if isinstance(ref, str) and ref in bb.evidence
+        ]
+        direct_root_refs = [
+            ref for ref in valid_refs
+            if bb.evidence[ref].node_ref == h.root_node
+            and bb.evidence[ref].kind in (
+                EvidenceKind.ALARM, EvidenceKind.KPI, EvidenceKind.LOG
+            )
+        ]
+        direct_root_alarm_log_refs = [
+            ref for ref in direct_root_refs
+            if bb.evidence[ref].kind in (EvidenceKind.ALARM, EvidenceKind.LOG)
+        ]
+
+        missing = self._clean_list(obj.get("missing_evidence"))
+        verified = bool(obj.get("verified", False))
+        root_signal_present = bool(obj.get("root_signal_present", False))
+        fault_class_supported = bool(obj.get("fault_class_supported", False))
+        propagation_consistency = self._clamp(
+            obj.get("propagation_consistency"), 0.0
+        )
+        temporal_consistency = self._clamp(obj.get("temporal_consistency"), 0.0)
+        uncertainty = self._clamp(obj.get("uncertainty"), 1.0)
+        guardrail_notes = []
+
+        if verified and not valid_refs:
+            verified = False
+            uncertainty = max(uncertainty, 0.9)
+            guardrail_notes.append("verifier did not cite any valid evidence IDs")
+        if verified and not direct_root_refs:
+            verified = False
+            uncertainty = max(uncertainty, 0.9)
+            guardrail_notes.append(
+                f"verified=True requires cited direct telemetry on {h.root_node}"
+            )
+        if verified and not root_signal_present:
+            verified = False
+            uncertainty = max(uncertainty, 0.8)
+            guardrail_notes.append("verifier did not assert a direct root signal")
+        if root_signal_present and not direct_root_refs:
+            root_signal_present = False
+        if verified and temporal_consistency < 0.5:
+            verified = False
+            uncertainty = max(uncertainty, 0.75)
+            guardrail_notes.append("temporal consistency is too weak")
+
+        for note in guardrail_notes:
+            if note not in missing:
+                missing.append(note)
+        if not verified and not missing:
+            missing.append("LLM verifier found insufficient grounded evidence")
+
+        automation_eligible = (
+            bool(obj.get("automation_eligible", False))
+            and verified
+            and bool(direct_root_alarm_log_refs)
+        )
+        profile_based = self._profile_based(bb, h, inc)
+
+        h.verified = verified
+        h.uncertainty = round(uncertainty, 4)
+        h.missing_evidence = missing[:8]
+        h.verification_details = {
+            "llm_based": True,
+            "profile_based": profile_based,
+            "automation_eligible": automation_eligible,
+            "root_signal_present": root_signal_present,
+            "fault_class_supported": fault_class_supported,
+            "propagation_consistency": propagation_consistency,
+            "temporal_consistency": temporal_consistency,
+            "evidence_refs": valid_refs[:12],
+            "root_direct_evidence_refs": direct_root_refs[:12],
+            "verification_basis": str(
+                obj.get("verification_basis", "")
+            ).strip()[:700],
+            "guardrail_notes": guardrail_notes,
+        }
+
         if verified:
-            for evidence in bb.evidence_for(h.evidence_refs):
-                if (
-                    evidence.node_ref == h.root_node
-                    and evidence.kind == EvidenceKind.KPI
-                ):
-                    evidence.strength = "verified"
+            for ref in direct_root_refs:
+                bb.evidence[ref].strength = "verified"
         bb.log(
             "GROUNDED_ARBITRATION",
             self.name,
-            f"Profile-verified {h.root_node}: {verified} "
-            f"(metric={strongest.kpi}, score={strongest.anomaly_score:.2f}, "
-            f"persistence={strongest.persistence:.2f}, "
-            f"uncertainty={h.uncertainty:.2f})",
+            (
+                f"LLM-verified hypothesis {h.root_node}: {verified} "
+                f"(root_signal={root_signal_present}, "
+                f"propagation={propagation_consistency:.2f}, "
+                f"uncertainty={h.uncertainty:.2f})"
+            ),
+            evidence_refs=valid_refs[:12],
+            guardrail_notes=guardrail_notes,
         )
         return verified
 
     def verify(self, bb: Blackboard, h: Hypothesis, inc: Incident) -> bool:
-        if (
-            inc.meta.get("profile_verification")
-            and ROOT_SIGNATURE_BY_FAULT.get(h.fault_class) is None
-        ):
-            return self._verify_profile(bb, h, inc)
-        # Executable falsification: re-query raw incident data for the expected
-        # fault-class-specific root signal on the claimed root node.
-        root_alarms = [a for a in inc.alarms if a.ne_id == h.root_node]
-        expected_root = ROOT_SIGNATURE_BY_FAULT.get(h.fault_class)
-        expected_root_log = ROOT_LOG_SIGNATURE_BY_FAULT.get(h.fault_class, "")
-        matching_root = [
-            a for a in root_alarms
-            if a.alarm_type == expected_root
-            and a.severity in ("critical", "major")
-        ]
-        root_logs = [
-            log for log in inc.logs
-            if log.ne_id == h.root_node and log.severity == "ERROR"
-        ]
-        root_log_similarity = max(
-            (_text_similarity(log.template, expected_root_log) for log in root_logs),
-            default=0.0,
-        )
-        matching_root_logs = [
-            log for log in root_logs
-            if _text_similarity(log.template, expected_root_log) >= 0.45
-        ]
-        root_alarm_signal = bool(matching_root)
-        root_log_signal = bool(matching_root_logs)
-        root_signal = root_alarm_signal or root_log_signal
-
-        ev = bb.evidence_for(h.evidence_refs)
-        modalities = _modalities(ev)
-
-        # Counterfactual propagation check: if H were the cause, descendants
-        # should exhibit the fault profile's expected effect after the root.
-        descendants = set(bb.tacg.topology.downstream(h.root_node))
-        strong_direct_root = root_alarm_signal or root_log_similarity >= 0.75
-        # A leaf fault has no downstream source to corroborate against. An exact
-        # direct root signature is sufficient in that special case.
-        corroborated = (
-            len(modalities) >= 2
-            or (not descendants and strong_direct_root)
-        )
-        expected_down = DOWNSTREAM_SIGNATURE_BY_FAULT.get(h.fault_class)
-        downstream_alarms = [
-            a for a in inc.alarms
-            if a.ne_id in descendants and a.alarm_type == expected_down
-        ]
-        if not descendants:
-            propagation_consistency = 1.0
-        elif downstream_alarms:
-            matching_descendants = {a.ne_id for a in downstream_alarms}
-            symptomatic_descendants = bb.tacg.symptom_nodes() & descendants
-            propagation_consistency = (
-                len(matching_descendants) / len(symptomatic_descendants)
-                if symptomatic_descendants else 1.0
+        if self.backend is None:
+            raise LLMConfigurationError("VerifierAgent requires an LLM backend")
+        try:
+            raw = self.backend.complete(
+                LLM_VERIFICATION_SYSTEM_PROMPT,
+                self._context(bb, h, inc),
+                temperature=0.0,
+                response_format={"type": "json_object"},
             )
-        else:
-            propagation_consistency = 0.0
-
-        root_t = min(
-            [a.t for a in matching_root] + [log.t for log in matching_root_logs],
-            default=None,
-        )
-        downstream_t = min((a.t for a in downstream_alarms), default=None)
-        temporal_consistency = (
-            1.0 if root_t is not None
-            and (downstream_t is None or root_t <= downstream_t)
-            else 0.0
-        )
-
-        propagation_ok = (
-            not descendants
-            or propagation_consistency > 0.0
-            or bb.tacg.coverage(h.root_node) < 0.25
-        )
-        verified = bool(
-            root_signal and corroborated and propagation_ok
-            and temporal_consistency == 1.0
-        )
-        h.verified = verified
-
-        missing = []
-        if not root_signal:
-            missing.append(
-                f"expected root alarm '{expected_root or 'known signature'}' "
-                f"or matching ERROR log on {h.root_node}"
+        except Exception as exc:
+            return self._fail_closed(
+                bb,
+                h,
+                inc,
+                f"LLM verifier request failed: {exc}",
+                raise_on_error=self.strict,
             )
-        if not corroborated:
-            missing.append("a second independent telemetry modality")
-        if not propagation_ok:
-            missing.append(
-                f"downstream propagation signature '{expected_down}'"
-            )
-        if root_signal and temporal_consistency == 0.0:
-            missing.append("root-before-effect temporal ordering")
-        h.missing_evidence = missing
-
-        # Explicit uncertainty enables selective prediction / safe abstention.
-        # Direct root evidence dominates, followed by cross-modal corroboration,
-        # propagation consistency, and temporal ordering.
-        certainty = (
-            0.50 * float(root_signal)
-            + 0.20 * min(len(modalities), 2) / 2.0
-            + 0.20 * min(propagation_consistency, 1.0)
-            + 0.10 * temporal_consistency
-        )
-        h.uncertainty = round(max(0.0, min(1.0, 1.0 - certainty)), 4)
-        h.verification_details = {
-            "expected_root_signature": expected_root,
-            "expected_root_log_signature": expected_root_log,
-            "root_alarm_signature_present": root_alarm_signal,
-            "root_log_signature_present": root_log_signal,
-            "root_log_similarity": round(root_log_similarity, 3),
-            "root_signature_present": root_signal,
-            "modalities": sorted(m.value for m in modalities),
-            "propagation_consistency": round(propagation_consistency, 3),
-            "temporal_consistency": round(temporal_consistency, 3),
-        }
-
-        # promote verified evidence strength
-        if verified:
-            for e in ev:
-                if e.node_ref == h.root_node:
-                    e.strength = "verified"
-        bb.log("GROUNDED_ARBITRATION", self.name,
-               f"Verified hypothesis {h.root_node}: {verified} "
-               f"(signature={root_signal}, modalities={len(modalities)}, "
-               f"propagation={propagation_consistency:.2f}, "
-               f"uncertainty={h.uncertainty:.2f})")
-        return verified
+        return self._validate(self._json_object(raw), bb, h, inc)
 
 
 class EvidenceAcquisitionAgent:
@@ -738,7 +721,7 @@ class EvidenceAcquisitionAgent:
             created.append(request)
 
             # Symptom-as-cause guard: query upstream dependencies that could
-            # explain the candidate but currently lack a direct root signature.
+            # explain the candidate but currently lack direct root evidence.
             for ancestor in self._ancestors(bb, h.root_node)[:2]:
                 ancestor_request = InformationRequest(
                     node_ref=ancestor,

@@ -1,0 +1,275 @@
+{
+  "case_study_id": "TELCO-CS-ROGERS-2022-07-08",
+  "case_kind": "public_real_incident",
+  "evaluation_mode": "retrospective_public_evidence",
+  "redaction": {
+    "anonymous": true,
+    "raw_data_committed": false,
+    "method": "Public provider retained; network-element, staff, and internal identifiers omitted or replaced with stable public aliases; no raw OSS logs or private records committed."
+  },
+  "provenance": {
+    "public_real_incident": true,
+    "scope": "Public postmortem and regulatory evidence only; not an operator-private telemetry replay.",
+    "sources": [
+      {
+        "id": "SRC-CRTC-XONA-2024",
+        "title": "Assessment of Rogers Networks for Resiliency and Reliability Following the 8 July 2022 Outage",
+        "publisher": "CRTC and Xona Partners",
+        "url": "https://crtc.gc.ca/eng/publications/reports/xona2024.htm",
+        "published_date": "2024",
+        "accessed_date": "2026-07-01",
+        "source_type": "independent regulatory assessment"
+      },
+      {
+        "id": "SRC-CRTC-LETTER-2022",
+        "title": "Commission letter regarding Rogers Canada-wide service outage of July 2022",
+        "publisher": "CRTC",
+        "url": "https://crtc.gc.ca/eng/archive/2022/lt220712.htm",
+        "published_date": "2022-07-12",
+        "accessed_date": "2026-07-01",
+        "source_type": "regulatory letter"
+      },
+      {
+        "id": "SRC-ROGERS-MDA-Q2-2022",
+        "title": "Rogers Q2 2022 Management's Discussion and Analysis",
+        "publisher": "Rogers Communications Inc.",
+        "url": "https://about.rogers.com/wp-content/uploads/Rogers-Q2-2022-MDA-AODA.pdf",
+        "published_date": "2022-07",
+        "accessed_date": "2026-07-01",
+        "source_type": "issuer disclosure"
+      }
+    ]
+  },
+  "incident_summary": {
+    "date": "2022-07-08",
+    "geography": "Canada",
+    "provider": "Rogers Communications Inc.",
+    "public_impact_summary": "Nationwide wireless and wireline service outage; public sources report more than 12 million affected service users and disruption to emergency calling and payment services.",
+    "data_limitations": "No raw OSS or NMS logs, private topology, or operator ticket data are committed."
+  },
+  "timeline": [
+    {
+      "time": "2022-07-08T04:58-04:00",
+      "event": "Public report marks outage start in the IP core network.",
+      "evidence_refs": [
+        "EV-001",
+        "EV-003"
+      ],
+      "source_refs": [
+        "SRC-CRTC-XONA-2024"
+      ]
+    },
+    {
+      "time": "T+minutes",
+      "event": "After a distribution-router policy filter was removed, route information flooded core routers and core routing failed within minutes.",
+      "evidence_refs": [
+        "EV-001",
+        "EV-002"
+      ],
+      "source_refs": [
+        "SRC-CRTC-XONA-2024"
+      ]
+    },
+    {
+      "time": "2022-07-08 daytime",
+      "event": "Wireless and wireline services across Canada were affected; public emergency-service access and alert delivery were disrupted.",
+      "evidence_refs": [
+        "EV-003"
+      ],
+      "source_refs": [
+        "SRC-CRTC-XONA-2024",
+        "SRC-CRTC-LETTER-2022"
+      ]
+    },
+    {
+      "time": "2022-07-08 restoration window",
+      "event": "Recovery proceeded in an orderly regional sequence and included mobility-management throttling to avoid signalling storms during return of service.",
+      "evidence_refs": [
+        "EV-005"
+      ],
+      "source_refs": [
+        "SRC-CRTC-XONA-2024"
+      ]
+    },
+    {
+      "time": "2022-07-09T07:00-04:00",
+      "event": "Public report marks gradual restoration of services by this time.",
+      "evidence_refs": [
+        "EV-006"
+      ],
+      "source_refs": [
+        "SRC-CRTC-XONA-2024"
+      ]
+    }
+  ],
+  "topology": {
+    "nodes": [
+      {
+        "id": "PUBLIC-CHANGE-CONTROL",
+        "domain": "operations",
+        "role": "network-change process"
+      },
+      {
+        "id": "PUBLIC-DISTRIBUTION-ROUTERS",
+        "domain": "core",
+        "role": "distribution routing layer"
+      },
+      {
+        "id": "PUBLIC-IP-CORE-ROUTERS",
+        "domain": "core",
+        "role": "converged IP core routing layer"
+      },
+      {
+        "id": "PUBLIC-WIRELESS-ACCESS",
+        "domain": "ran",
+        "role": "wireless access services"
+      },
+      {
+        "id": "PUBLIC-WIRELINE-ACCESS",
+        "domain": "transport",
+        "role": "wireline access services"
+      },
+      {
+        "id": "PUBLIC-SERVICE-PLANE",
+        "domain": "service",
+        "role": "voice, data, emergency calling, and payment connectivity"
+      }
+    ],
+    "edges": [
+      {
+        "from": "PUBLIC-CHANGE-CONTROL",
+        "to": "PUBLIC-DISTRIBUTION-ROUTERS",
+        "type": "governs_change"
+      },
+      {
+        "from": "PUBLIC-DISTRIBUTION-ROUTERS",
+        "to": "PUBLIC-IP-CORE-ROUTERS",
+        "type": "advertises_routes_to"
+      },
+      {
+        "from": "PUBLIC-WIRELESS-ACCESS",
+        "to": "PUBLIC-IP-CORE-ROUTERS",
+        "type": "depends_on"
+      },
+      {
+        "from": "PUBLIC-WIRELINE-ACCESS",
+        "to": "PUBLIC-IP-CORE-ROUTERS",
+        "type": "depends_on"
+      },
+      {
+        "from": "PUBLIC-SERVICE-PLANE",
+        "to": "PUBLIC-IP-CORE-ROUTERS",
+        "type": "depends_on"
+      }
+    ]
+  },
+  "telemetry": [
+    {
+      "id": "EV-001",
+      "type": "public_change_finding",
+      "node": "PUBLIC-DISTRIBUTION-ROUTERS",
+      "time": "pre-outage maintenance window",
+      "value_summary": "ACL policy filter removed during phase six of the IP core upgrade process.",
+      "redacted": true,
+      "source_refs": [
+        "SRC-CRTC-XONA-2024",
+        "SRC-ROGERS-MDA-Q2-2022"
+      ]
+    },
+    {
+      "id": "EV-002",
+      "type": "public_routing_finding",
+      "node": "PUBLIC-IP-CORE-ROUTERS",
+      "time": "T+minutes",
+      "value_summary": "Route-information flood exceeded core router processing capacity and caused core routing failure.",
+      "redacted": true,
+      "source_refs": [
+        "SRC-CRTC-XONA-2024"
+      ]
+    },
+    {
+      "id": "EV-003",
+      "type": "public_service_impact",
+      "node": "PUBLIC-SERVICE-PLANE",
+      "time": "outage window",
+      "value_summary": "Wireless, wireline, emergency-calling, and payment-connectivity services affected across Canada; public report states more than 12 million affected service users.",
+      "redacted": true,
+      "source_refs": [
+        "SRC-CRTC-XONA-2024",
+        "SRC-CRTC-LETTER-2022"
+      ]
+    },
+    {
+      "id": "EV-004",
+      "type": "public_operations_finding",
+      "node": "PUBLIC-CHANGE-CONTROL",
+      "time": "outage window",
+      "value_summary": "Management-plane reachability and staff communications were degraded, slowing root-cause isolation.",
+      "redacted": true,
+      "source_refs": [
+        "SRC-CRTC-XONA-2024"
+      ]
+    },
+    {
+      "id": "EV-005",
+      "type": "public_recovery_action",
+      "node": "PUBLIC-IP-CORE-ROUTERS",
+      "time": "restoration window",
+      "value_summary": "Regional restoration was staged; mobility-management throttling was used to reduce recovery signalling storm risk.",
+      "redacted": true,
+      "source_refs": [
+        "SRC-CRTC-XONA-2024"
+      ]
+    },
+    {
+      "id": "EV-006",
+      "type": "public_recovery_observation",
+      "node": "PUBLIC-SERVICE-PLANE",
+      "time": "2022-07-09T07:00-04:00",
+      "value_summary": "Public report states services were gradually restored by this time.",
+      "redacted": true,
+      "source_refs": [
+        "SRC-CRTC-XONA-2024"
+      ]
+    }
+  ],
+  "verdict": {
+    "root_top1": "PUBLIC-DISTRIBUTION-ROUTERS",
+    "root_top3": [
+      "PUBLIC-DISTRIBUTION-ROUTERS",
+      "PUBLIC-IP-CORE-ROUTERS",
+      "PUBLIC-CHANGE-CONTROL"
+    ],
+    "fault_class": "core_routing_configuration_error",
+    "accepted": false,
+    "acceptance_note": "Retrospective public evidence identifies the root, but TELCO-MARCO would keep this as an operator handoff from postmortem-only public evidence.",
+    "evidence_refs": [
+      "EV-001",
+      "EV-002",
+      "EV-003",
+      "EV-005"
+    ],
+    "source_refs": [
+      "SRC-CRTC-XONA-2024",
+      "SRC-ROGERS-MDA-Q2-2022"
+    ]
+  },
+  "operator_outcome": {
+    "resolution_confirmed": true,
+    "operator_handoff_outcome": "No TELCO-MARCO network action is represented; public sources describe staged network restoration and recovery throttling by the operator.",
+    "source_refs": [
+      "SRC-CRTC-XONA-2024"
+    ]
+  },
+  "bounded_metrics": {
+    "root_top1_correct": true,
+    "root_top3_contains": true,
+    "evidence_validity": true,
+    "telemetry_request_usefulness": null
+  },
+  "limitations": [
+    "Public postmortem case only; no raw OSS or NMS telemetry, private ticket, or production replay is included.",
+    "Provider name is public, but private network element identifiers and operational details are omitted or aliased.",
+    "This artifact supports real-incident grounding, not a claim of production network control."
+  ]
+}

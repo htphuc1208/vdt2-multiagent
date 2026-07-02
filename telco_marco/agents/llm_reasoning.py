@@ -1,17 +1,13 @@
 """LLM-first hypothesis generation (structured output).
 
-This module gives the LLM the primary diagnostic role when a real backend is
-available. It proposes/ranks evidence-grounded root-cause hypotheses using
+This module gives the LLM the primary diagnostic role. It proposes/ranks
+evidence-grounded root-cause hypotheses using
 structured JSON output. Crucially:
 
   * Every proposed root must reference existing evidence on the blackboard.
   * Every proposal still passes through the Verifier (GVL) before EWAC scoring.
   * The LLM cannot invent facts; it can only connect existing evidence,
     topology and observation-profile artifacts.
-
-With MockLLM, this step is a no-op and deterministic fallback keeps tests
-offline. With DeepSeek/OpenAI-compatible backends, this becomes the first
-diagnostic pass and deterministic candidates are only a safety net.
 """
 from __future__ import annotations
 
@@ -26,7 +22,8 @@ from telco_marco.core.schemas import (Argument, EvidenceKind, Hypothesis,
                                       LLMCounterfactualCheck,
                                       LLMSelfConsistencyBranch,
                                       LLMSelfConsistencyVote)
-from telco_marco.llm.backend import LLMBackend, MockLLM
+from telco_marco.llm.backend import (LLMBackend, LLMConfigurationError,
+                                     LLMRequestError)
 
 
 SYSTEM_PROMPT = """\
@@ -37,6 +34,8 @@ rank up to 5 root-cause hypotheses. Each hypothesis MUST:
   2. Cite at least 2 evidence IDs from the provided list.
   3. State a falsification test (how to disprove it).
   4. Separate root cause from downstream symptoms.
+  5. Infer fault_class from supplied evidence/profile text; do not copy a tool
+     fault hint unless the cited evidence supports it.
 
 Respond ONLY with a JSON object:
 {"hypotheses": [
@@ -96,7 +95,7 @@ Rules:
 - Use only nodes and hypothesis IDs supplied in the input.
 - evidence_kinds may contain only: alarm, log, kpi, topology.
 - Prefer direct root-signal checks and upstream-dependency checks.
-- Do not propose remediation; propose observations only.
+- Do not propose network changes; propose observations only.
 """
 
 
@@ -104,7 +103,7 @@ ARBITRATION_SYSTEM_PROMPT = """\
 You are the LLM ARBITRATION ADVISOR in a telecom multi-agent RCA system.
 Given verified hypotheses, grounded critiques, evidence and topology signals,
 rank the hypotheses for the EWAC Judge. You are an advisor only: do not claim
-final authority and do not propose remediation.
+final authority and do not propose network changes.
 
 Return ONLY a JSON object:
 {"rankings": [
@@ -130,7 +129,7 @@ Rules:
 COUNTERFACTUAL_SYSTEM_PROMPT = """\
 You are the LLM COUNTERFACTUAL STRESS TESTER in a telecom NOC RCA system.
 The Judge may have an accepted or leading verdict. Your job is to search for
-ways that verdict could be wrong BEFORE remediation starts.
+ways that verdict could be wrong before operator handoff.
 
 Return ONLY a JSON object:
 {"summary": "short audit summary", "overall_risk": 0.0, "checks": [
@@ -158,7 +157,7 @@ Rules:
 - status must be one of: passed, warning, contradicted, needs_evidence.
 - You may only tighten safety: identify contradictions, missing telemetry or
   residual risk. Do NOT lower uncertainty, raise confidence, accept a verdict,
-  propose remediation, or invent observations.
+  propose network changes, or invent observations.
 - Prefer concrete falsification checks over generic caveats.
 """
 
@@ -865,8 +864,8 @@ def _parse_counterfactual_audit(
 class LLMHypothesisAgent:
     """Adds LLM-generated hypotheses to the blackboard.
 
-    Only active when a real LLM backend is provided. With MockLLM, this agent is
-    a no-op; deterministic fallback covers offline reproducibility.
+    A backend is required. Invalid or empty structured output is rejected by
+    guardrails and can fail the orchestration when this call site is required.
     """
     name = "llm_hypothesis_agent"
 
@@ -949,8 +948,8 @@ class LLMHypothesisAgent:
                 max_suggestions: int = 5, primary: bool = True,
                 samples: int = 1) -> int:
         """Propose hypotheses. Returns count of new hypotheses added."""
-        if self.backend is None or isinstance(self.backend, MockLLM):
-            return 0  # deterministic mode — no LLM suggestions needed
+        if self.backend is None:
+            raise LLMConfigurationError("LLMHypothesisAgent requires an LLM backend")
 
         context = _build_context(bb)
         sample_count = max(1, min(7, int(samples or 1)))
@@ -966,7 +965,7 @@ class LLMHypothesisAgent:
             except Exception as e:
                 bb.log("DIAGNOSIS", self.name, f"LLM suggestion failed: {e}")
                 if raise_on_error:
-                    raise
+                    raise LLMRequestError(f"LLM suggestion failed: {e}") from e
                 continue
             proposals_by_sample.append(
                 _parse_response(response, bb)[:max_suggestions]
@@ -1006,6 +1005,8 @@ class LLMHypothesisAgent:
                 seen_keys.add(key)
                 proposals.append(proposal)
         proposals = proposals[:max_suggestions]
+        if not proposals and raise_on_error:
+            raise LLMRequestError("LLM hypothesis output contained no valid proposals")
         added = 0
         for p in proposals:
             refs = p["evidence_refs"]
@@ -1066,8 +1067,10 @@ class LLMStructuredCriticAgent:
 
     def critique(self, bb: Blackboard, raise_on_error: bool = False,
                  top_k: int = 5) -> int:
-        if self.backend is None or isinstance(self.backend, MockLLM):
-            return 0
+        if self.backend is None:
+            raise LLMConfigurationError(
+                "LLMStructuredCriticAgent requires an LLM backend"
+            )
         try:
             raw = self.backend.complete(
                 CRITIC_SYSTEM_PROMPT,
@@ -1079,10 +1082,14 @@ class LLMStructuredCriticAgent:
             bb.log("GROUNDED_ARBITRATION", self.name,
                    f"LLM structured critique failed: {exc}")
             if raise_on_error:
-                raise
+                raise LLMRequestError(
+                    f"LLM structured critique failed: {exc}"
+                ) from exc
             return 0
 
         critiques = _parse_critiques(raw, bb)
+        if not critiques and raise_on_error:
+            raise LLMRequestError("LLM structured critique output was empty/invalid")
         applied = 0
         for critique in critiques:
             h = bb.hypotheses[critique["hypothesis_id"]]
@@ -1147,8 +1154,10 @@ class LLMEvidencePlannerAgent:
 
     def request(self, bb: Blackboard, raise_on_error: bool = False,
                 top_k: int = 5) -> int:
-        if self.backend is None or isinstance(self.backend, MockLLM):
-            return 0
+        if self.backend is None:
+            raise LLMConfigurationError(
+                "LLMEvidencePlannerAgent requires an LLM backend"
+            )
         try:
             raw = self.backend.complete(
                 REQUEST_SYSTEM_PROMPT,
@@ -1160,10 +1169,14 @@ class LLMEvidencePlannerAgent:
             bb.log("EVIDENCE", self.name,
                    f"LLM evidence planning failed: {exc}")
             if raise_on_error:
-                raise
+                raise LLMRequestError(
+                    f"LLM evidence planning failed: {exc}"
+                ) from exc
             return 0
 
         requests = _parse_requests(raw, bb)
+        if not requests and raise_on_error:
+            raise LLMRequestError("LLM evidence planner output had no valid requests")
         added = 0
         before = len(bb.information_requests)
         for request in requests:
@@ -1179,14 +1192,14 @@ class LLMEvidencePlannerAgent:
                 f"LLM planned {len(requests)} active telemetry requests "
                 f"({added} new after merge)",
             )
-        return added
+        return len(requests)
 
 
 class LLMArbitrationAdvisorAgent:
     """LLM consensus-side ranking advisor.
 
     Advice is stored as a validated artifact and used as a small EWAC component.
-    It cannot override GVL, uncertainty, margin, HITL, or execution gates.
+    It cannot override GVL, uncertainty, margin, or diagnostic triage gates.
     """
     name = "llm_arbitration_advisor"
 
@@ -1195,8 +1208,10 @@ class LLMArbitrationAdvisorAgent:
 
     def advise(self, bb: Blackboard, raise_on_error: bool = False,
                top_k: int = 5) -> bool:
-        if self.backend is None or isinstance(self.backend, MockLLM):
-            return False
+        if self.backend is None:
+            raise LLMConfigurationError(
+                "LLMArbitrationAdvisorAgent requires an LLM backend"
+            )
         try:
             raw = self.backend.complete(
                 ARBITRATION_SYSTEM_PROMPT,
@@ -1208,12 +1223,18 @@ class LLMArbitrationAdvisorAgent:
             bb.log("GROUNDED_ARBITRATION", self.name,
                    f"LLM arbitration advice failed: {exc}")
             if raise_on_error:
-                raise
+                raise LLMRequestError(
+                    f"LLM arbitration advice failed: {exc}"
+                ) from exc
             return False
         advice = _parse_arbitration_advice(raw, bb)
         if advice is None:
             bb.log("GROUNDED_ARBITRATION", self.name,
                    "LLM arbitration advice rejected: no valid rankings")
+            if raise_on_error:
+                raise LLMRequestError(
+                    "LLM arbitration advice rejected: no valid rankings"
+                )
             return False
         bb.llm_arbitration_advice = advice
         top = advice.rankings[0]
@@ -1231,11 +1252,11 @@ class LLMArbitrationAdvisorAgent:
 
 
 class LLMCounterfactualAuditAgent:
-    """LLM stress-test before remediation.
+    """LLM stress-test before operator handoff.
 
     This is a safety/quality agent: it can only add rebuttals, raise
     uncertainty and request more telemetry. It cannot lower uncertainty,
-    increase confidence, accept a verdict, or authorize remediation.
+    increase confidence, accept a verdict, or authorize network changes.
     """
     name = "llm_counterfactual_auditor"
 
@@ -1244,8 +1265,10 @@ class LLMCounterfactualAuditAgent:
 
     def audit(self, bb: Blackboard, raise_on_error: bool = False,
               top_k: int = 5) -> bool:
-        if self.backend is None or isinstance(self.backend, MockLLM):
-            return False
+        if self.backend is None:
+            raise LLMConfigurationError(
+                "LLMCounterfactualAuditAgent requires an LLM backend"
+            )
         if not bb.verdict or not bb.hypotheses:
             return False
         try:
@@ -1259,13 +1282,19 @@ class LLMCounterfactualAuditAgent:
             bb.log("GROUNDED_ARBITRATION", self.name,
                    f"LLM counterfactual audit failed: {exc}")
             if raise_on_error:
-                raise
+                raise LLMRequestError(
+                    f"LLM counterfactual audit failed: {exc}"
+                ) from exc
             return False
 
         parsed = _parse_counterfactual_audit(raw, bb)
         if parsed is None:
             bb.log("GROUNDED_ARBITRATION", self.name,
                    "LLM counterfactual audit rejected: no valid checks")
+            if raise_on_error:
+                raise LLMRequestError(
+                    "LLM counterfactual audit rejected: no valid checks"
+                )
             return False
         audit, pending_requests = parsed
         for check_index, request in pending_requests:

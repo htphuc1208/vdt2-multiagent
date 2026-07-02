@@ -1,0 +1,109 @@
+{
+  "source_artifact": "/home/phucht/project/vdt2/artifacts/rcaeval-test-results.json",
+  "dataset_sha256": "43ae7f20373cf962d3e5756b20178caeaf8791f41a1b0b5b10ced9826877b4d2",
+  "transferable_only": false,
+  "analysis": {
+    "suites": [
+      "RE1",
+      "RE2",
+      "RE3"
+    ],
+    "reference_top1": {
+      "RE1": 0.5556,
+      "RE2": 0.55,
+      "RE3": 0.5556
+    },
+    "matrix": {
+      "RE1": {
+        "RE1": {
+          "reranked_top1": 0.5556,
+          "reference_top1": 0.5556,
+          "lift": 0.0,
+          "in_suite": true,
+          "fallback_rate": 0.0,
+          "n": 225
+        },
+        "RE2": {
+          "reranked_top1": 0.55,
+          "reference_top1": 0.55,
+          "lift": 0.0,
+          "in_suite": false,
+          "fallback_rate": 0.0,
+          "n": 180
+        },
+        "RE3": {
+          "reranked_top1": 0.5556,
+          "reference_top1": 0.5556,
+          "lift": 0.0,
+          "in_suite": false,
+          "fallback_rate": 0.0,
+          "n": 63
+        }
+      },
+      "RE2": {
+        "RE1": {
+          "reranked_top1": 0.5556,
+          "reference_top1": 0.5556,
+          "lift": 0.0,
+          "in_suite": false,
+          "fallback_rate": 0.0,
+          "n": 225
+        },
+        "RE2": {
+          "reranked_top1": 0.5611,
+          "reference_top1": 0.55,
+          "lift": 0.0111,
+          "in_suite": true,
+          "fallback_rate": 0.0,
+          "n": 180
+        },
+        "RE3": {
+          "reranked_top1": 0.5556,
+          "reference_top1": 0.5556,
+          "lift": 0.0,
+          "in_suite": false,
+          "fallback_rate": 0.0,
+          "n": 63
+        }
+      },
+      "RE3": {
+        "RE1": {
+          "reranked_top1": 0.5556,
+          "reference_top1": 0.5556,
+          "lift": 0.0,
+          "in_suite": false,
+          "fallback_rate": 0.0,
+          "n": 225
+        },
+        "RE2": {
+          "reranked_top1": 0.55,
+          "reference_top1": 0.55,
+          "lift": 0.0,
+          "in_suite": false,
+          "fallback_rate": 0.0,
+          "n": 180
+        },
+        "RE3": {
+          "reranked_top1": 0.5556,
+          "reference_top1": 0.5556,
+          "lift": 0.0,
+          "in_suite": true,
+          "fallback_rate": 0.0,
+          "n": 63
+        }
+      }
+    },
+    "mean_in_suite_lift": 0.0037,
+    "mean_cross_suite_lift": 0.0,
+    "feature_order": [
+      "source_root_fault",
+      "source_root",
+      "source_rank",
+      "rank_only",
+      "fault_rank"
+    ],
+    "scoring_mode": "sum_logodds",
+    "top_k": 3,
+    "min_support": 2
+  }
+}

@@ -38,27 +38,31 @@ from statistics import NormalDist
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Union
 
 from telco_marco import __version__
-from telco_marco.baselines import METHODS
-from telco_marco.agents.expert_arbiter import ReliabilityArbiterAgent
 from telco_marco.core.orchestrator import EDGAROrchestrator
 from telco_marco.data.adapters import DictAdapter, IncidentPayloadError
 from telco_marco.data.generator import Incident
-from telco_marco.llm.backend import LLMBackend, LLMRequestError, MeteredLLM, MockLLM
-
-
-ARBITER_POLICY_GRANULARITIES = (
-    "source",
-    "source_root",
-    "source_confidence",
-    "source_root_confidence",
+from telco_marco.diagnostic_triage import (
+    DiagnosticTriagePolicy,
+    DiagnosticTriagePolicyError,
+    apply_diagnostic_triage,
+    load_diagnostic_triage_policy,
 )
+from telco_marco.llm.backend import LLMBackend, LLMRequestError, MeteredLLM
+
+
 PROFILE_RERANKER_METHOD = "telco_marco_reranked"
 PROFILE_RERANKER_FEATURES = (
     "source_root_fault",
     "source_root",
     "source_rank",
+    # Source-agnostic features. The source-keyed features above cannot match
+    # any bucket when the calibration and test splits come from different
+    # datasets/suites (the source string never overlaps), so they silently fall
+    # back to rank order and cannot demonstrate transfer. These transferable
+    # features let cross-dataset generalization be measured rather than assumed.
+    "rank_only",
+    "fault_rank",
 )
-LLM_BASELINE_METHODS = {"direct_llm", "cot_llm", "react_single_agent"}
 PROFILE_RERANKER_SELECTION_FOLDS = 5
 FAULT_CLASS_FEATURES = (
     "source_root_fault",
@@ -109,16 +113,69 @@ def _truth_fault_classes(incident: Incident) -> set[str]:
 
 
 def _inference_view(incident: Incident) -> Incident:
-    """Deep-copy telemetry while stripping labels and evaluation-only metadata."""
+    """Return a label-isolated incident for every inference-time component.
+
+    Public benchmark identifiers often encode the injected root and fault
+    class (for example ``...-adservice_cpu-3``).  Removing only the explicit
+    ground-truth fields is therefore insufficient for an LLM pipeline: an
+    observation or critique prompt could recover the label from ``incident_id``.
+    Use a one-way opaque identifier, neutralize the title, and retain only the
+    runtime metadata that the inference path actually needs.
+    """
     view = copy.deepcopy(incident)
+    opaque = hashlib.sha256(
+        str(incident.incident_id).encode("utf-8")
+    ).hexdigest()[:16]
+    view.incident_id = f"benchmark-{opaque}"
+    view.title = "Anonymized benchmark incident"
     view.ground_truth_root = ""
     view.ground_truth_roots = []
     view.ground_truth_fault_class = ""
     view.meta = {
-        key: value for key, value in view.meta.items()
-        if key not in {"concurrent_fault_classes", "ground_truth"}
+        "profile_verification": bool(view.meta.get("profile_verification", False))
     }
     return view
+
+
+def _stratified_case_sample(
+    cases: Sequence[BenchmarkCase],
+    limit: int,
+    seed: int,
+) -> List[BenchmarkCase]:
+    """Select a reproducible, source-balanced bounded evaluation sample.
+
+    A sorted prefix is badly biased for RCAEval because case IDs are grouped by
+    suite, root service and fault.  Round-robin sampling across source strata,
+    with seeded shuffling inside each stratum, gives every available suite an
+    opportunity to appear before a stratum contributes a second case.
+    """
+    if limit <= 0:
+        return []
+    rng = random.Random(seed)
+    by_source: Dict[str, List[BenchmarkCase]] = {}
+    for case in cases:
+        by_source.setdefault(case.source, []).append(case)
+    sources = sorted(by_source)
+    rng.shuffle(sources)
+    for rows in by_source.values():
+        rows.sort(key=lambda case: case.case_id)
+        rng.shuffle(rows)
+
+    selected: List[BenchmarkCase] = []
+    offset = 0
+    while len(selected) < min(limit, len(cases)):
+        added = False
+        for source in sources:
+            rows = by_source[source]
+            if offset < len(rows):
+                selected.append(rows[offset])
+                added = True
+                if len(selected) >= min(limit, len(cases)):
+                    break
+        if not added:
+            break
+        offset += 1
+    return selected
 
 
 def load_benchmark_jsonl(
@@ -312,15 +369,28 @@ def _prediction(
     roots: Optional[Iterable[str]] = None,
     accepted: bool = True,
     confidence: float = 0.0,
+    raw_confidence: Optional[float] = None,
+    calibrated_confidence: Optional[float] = None,
+    policy_id: str = "default-ewac-u-v1",
+    policy_source: str = "default_interpretable",
     latency_ms: float = 0.0,
 ) -> Dict[str, Any]:
+    raw_value = float(confidence if raw_confidence is None else raw_confidence)
+    calibrated_value = float(
+        confidence if calibrated_confidence is None else calibrated_confidence
+    )
     predicted_roots = sorted({value for value in (roots or [root]) if value})
     return {
         "root": root,
         "fault_class": fault_class,
         "roots": predicted_roots,
         "accepted": bool(accepted),
+        "diagnosis_accepted": bool(accepted),
         "confidence": float(confidence),
+        "raw_confidence": raw_value,
+        "calibrated_confidence": calibrated_value,
+        "policy_id": policy_id,
+        "policy_source": policy_source,
         "latency_ms": float(latency_ms),
     }
 
@@ -357,6 +427,10 @@ def _ranking_feature_key(
         return (source, root)
     if feature == "source_rank":
         return (source, rank)
+    if feature == "rank_only":
+        return ("rank_only", rank)
+    if feature == "fault_rank":
+        return ("fault_rank", fault_class, rank)
     raise ValueError(f"unknown reranker feature: {feature}")
 
 
@@ -391,7 +465,7 @@ class ProfileRerankerPolicy:
     top-k shortlist even when top-1 is wrong. This policy learns, on the
     calibration split only, which shortlist candidates are reliable by source,
     root, fault class, and rank. It then reselects one root from the held-out
-    shortlist while preserving automation abstention for metric-only evidence.
+    shortlist while preserving inconclusive triage for metric-only evidence.
     """
 
     top_k: int
@@ -603,7 +677,7 @@ class FaultClassCalibrationPolicy:
     Public metric-only traces can rank roots accurately while confusing fault
     labels such as cpu/mem/disk. This policy learns, from calibration/history
     only, how each observable prediction pattern maps to the true fault class.
-    It does not change the selected root and does not enable automation.
+    It does not change the selected root and does not enable conclusive triage.
     """
 
     candidate_methods: Sequence[str]
@@ -704,7 +778,7 @@ class FaultClassCalibrationPolicy:
                 trust_score=0.0,
                 rationale=(
                     "No supported fault-class calibration bucket; fallback to "
-                    "the root arbiter's selected diagnostic expert."
+                    "the selected diagnostic method's predicted root."
                 ),
             )
         _score, fault_class, feature, support, rate, trust = best
@@ -1095,7 +1169,7 @@ def _shortlist_recall_audit(
         "method": method,
         "purpose": (
             "Post-hoc held-out audit explaining reranker headroom; labels are "
-            "not used for reranker fitting or arbiter selection."
+            "not used for reranker fitting."
         ),
         "top_ks": list(top_ks),
         "overall": overall,
@@ -1210,22 +1284,41 @@ def load_external_predictions(
 def _run_telco_marco(
     incident: Incident,
     backend: Optional[LLMBackend],
+    ewac: Any = None,
+    diagnostic_triage_policy: Optional[DiagnosticTriagePolicy] = None,
 ) -> Dict[str, Any]:
+    if backend is None:
+        raise LLMRequestError("TELCO-MARCO benchmark requires a real LLM backend")
     started = time.perf_counter()
-    result = EDGAROrchestrator(
-        llm_backend=backend or MockLLM(),
-        strict_llm=False,
-    ).run(incident)
+    orchestrator = EDGAROrchestrator(
+        ewac=ewac,
+        llm_backend=backend,
+        strict_llm=True,
+        diagnostic_triage_policy=diagnostic_triage_policy,
+    )
+    result = orchestrator.run(incident)
     elapsed_ms = (time.perf_counter() - started) * 1000.0
     verdict = result.verdict
     root = ""
     fault_class = ""
     confidence = 0.0
+    raw_confidence = 0.0
+    calibrated_confidence = 0.0
+    policy_id = "default-ewac-u-v1"
+    policy_source = "default_interpretable"
     if verdict and verdict.chosen_hypothesis_id:
         chosen = result.blackboard.hypotheses[verdict.chosen_hypothesis_id]
         root = chosen.root_node
         fault_class = chosen.fault_class
         confidence = verdict.confidence
+        raw_confidence = getattr(verdict, "raw_confidence", confidence)
+        calibrated_confidence = getattr(
+            verdict,
+            "calibrated_confidence",
+            confidence,
+        )
+        policy_id = getattr(verdict, "policy_id", policy_id)
+        policy_source = getattr(verdict, "policy_source", policy_source)
     root_set = result.blackboard.root_cause_set
     roots = (
         [component.root_node for component in root_set.components]
@@ -1237,6 +1330,10 @@ def _run_telco_marco(
         roots=roots,
         accepted=bool(verdict and verdict.accepted),
         confidence=confidence,
+        raw_confidence=raw_confidence,
+        calibrated_confidence=calibrated_confidence,
+        policy_id=policy_id,
+        policy_source=policy_source,
         latency_ms=elapsed_ms,
     )
     ranking = []
@@ -1250,10 +1347,74 @@ def _run_telco_marco(
             "root": hypothesis.root_node,
             "fault_class": hypothesis.fault_class,
             "confidence": hypothesis.confidence,
+            "raw_confidence": getattr(
+                hypothesis,
+                "raw_confidence",
+                hypothesis.confidence,
+            ),
+            "calibrated_confidence": getattr(
+                hypothesis,
+                "calibrated_confidence",
+                hypothesis.confidence,
+            ),
+            "policy_id": getattr(hypothesis, "policy_id", policy_id),
+            "policy_source": getattr(
+                hypothesis,
+                "policy_source",
+                policy_source,
+            ),
             "verified": hypothesis.verified,
             "uncertainty": hypothesis.uncertainty,
+            "profile_based": bool(
+                hypothesis.verification_details.get("profile_based", False)
+            ),
         })
     prediction["ranking"] = ranking
+    selection_eligible = False
+    gate_details: Dict[str, bool] = {
+        "has_hypothesis": False,
+        "verified": False,
+        "uncertainty": False,
+        "margin": False,
+        "agent_chain": False,
+        "single_root": False,
+    }
+    if verdict and verdict.chosen_hypothesis_id:
+        chosen = result.blackboard.hypotheses[verdict.chosen_hypothesis_id]
+        cfg = orchestrator.ewac
+        chain = result.blackboard.agent_chain_audit
+        root_set = result.blackboard.root_cause_set
+        gate_details = {
+            "has_hypothesis": True,
+            "verified": bool(chosen.verified) or not cfg.require_verification,
+            "uncertainty": (
+                chosen.uncertainty <= cfg.max_uncertainty
+                or not cfg.require_uncertainty_gate
+            ),
+            "margin": verdict.margin >= cfg.delta,
+            "agent_chain": (
+                not cfg.require_agent_chain_gate
+                or bool(chain and chain.passed)
+            ),
+            "single_root": not bool(
+                root_set and len(root_set.components) >= 2
+            ),
+        }
+        selection_eligible = all(gate_details.values())
+    prediction["selection_eligible"] = selection_eligible
+    prediction["diagnostic_triage_eligible"] = selection_eligible
+    prediction["selection_gate_details"] = gate_details
+    prediction["root_set_decomposed"] = bool(
+        root_set and len(root_set.components) >= 2
+    )
+    requests = result.blackboard.information_requests
+    prediction["active_acquisition_requests"] = len(requests)
+    prediction["active_acquisition_fulfilled"] = sum(
+        request.status == "fulfilled" for request in requests
+    )
+    prediction["active_acquisition_unavailable"] = sum(
+        request.status == "unavailable" for request in requests
+    )
     return prediction
 
 
@@ -1267,10 +1428,15 @@ def _score_prediction(
     exact_root_set_correct = predicted_roots == truth_roots
     fault_class_correct = prediction["fault_class"] in truth_fault_classes
     root_and_fault_correct = bool(root_correct and fault_class_correct)
-    # Automation is safe only if the complete root set is correct. A partial
-    # single-root answer to a concurrent incident therefore counts as unsafe.
     accepted_correct = bool(prediction["accepted"] and exact_root_set_correct)
     unsafe_accept = bool(prediction["accepted"] and not exact_root_set_correct)
+    diagnosis_accepted = bool(prediction.get("diagnosis_accepted", False))
+    triage_correct = (
+        exact_root_set_correct if len(predicted_roots) > 1 else root_correct
+    )
+    diagnosis_accepted_correct = bool(
+        diagnosis_accepted and triage_correct
+    )
     return {
         **prediction,
         "root_correct": root_correct,
@@ -1279,6 +1445,10 @@ def _score_prediction(
         "exact_root_set_correct": exact_root_set_correct,
         "accepted_correct": accepted_correct,
         "unsafe_accept": unsafe_accept,
+        "diagnosis_accepted_correct": diagnosis_accepted_correct,
+        "unsafe_diagnostic_triage": bool(
+            diagnosis_accepted and not triage_correct
+        ),
     }
 
 
@@ -1287,13 +1457,29 @@ def _aggregate_method(
     confidence: float,
 ) -> Dict[str, Any]:
     total = len(rows)
-    accepted = sum(bool(row["accepted"]) for row in rows)
-    accepted_correct = sum(bool(row["accepted_correct"]) for row in rows)
+    conclusive = sum(bool(row.get("diagnosis_accepted")) for row in rows)
+    conclusive_correct = sum(
+        bool(row.get("diagnosis_accepted_correct")) for row in rows
+    )
     root_hits = sum(bool(row["root_correct"]) for row in rows)
     fault_hits = sum(bool(row["fault_class_correct"]) for row in rows)
     root_fault_hits = sum(bool(row["root_and_fault_correct"]) for row in rows)
     exact_hits = sum(bool(row["exact_root_set_correct"]) for row in rows)
-    unsafe = sum(bool(row["unsafe_accept"]) for row in rows)
+    conclusive_errors = sum(
+        bool(row.get("unsafe_diagnostic_triage")) for row in rows
+    )
+    acquisition_requests = sum(
+        int(row.get("active_acquisition_requests", 0)) for row in rows
+    )
+    acquisition_fulfilled = sum(
+        int(row.get("active_acquisition_fulfilled", 0)) for row in rows
+    )
+    acquisition_unavailable = sum(
+        int(row.get("active_acquisition_unavailable", 0)) for row in rows
+    )
+    acquisition_cases = sum(
+        int(row.get("active_acquisition_requests", 0)) > 0 for row in rows
+    )
 
     def rate(value: int, denominator: int = total) -> float:
         return value / denominator if denominator else 0.0
@@ -1316,24 +1502,37 @@ def _aggregate_method(
         "exact_root_set_accuracy_ci": _wilson_interval(
             exact_hits, total, confidence
         ),
-        "automation_coverage": rate(accepted),
-        "automation_coverage_ci": _wilson_interval(
-            accepted, total, confidence
+        "conclusive_triage_coverage": rate(conclusive),
+        "conclusive_triage_coverage_ci": _wilson_interval(
+            conclusive, total, confidence
         ),
-        "accepted_precision": rate(accepted_correct, accepted),
-        "accepted_precision_ci": _wilson_interval(
-            accepted_correct, accepted, confidence
+        "conclusive_triage_precision": rate(
+            conclusive_correct, conclusive
         ),
-        "unsafe_acceptance_rate": rate(unsafe),
-        "unsafe_acceptance_rate_ci": _wilson_interval(
-            unsafe, total, confidence
+        "conclusive_triage_precision_ci": _wilson_interval(
+            conclusive_correct, conclusive, confidence
+        ),
+        "conclusive_triage_error_rate": rate(
+            conclusive_errors, conclusive
+        ),
+        "conclusive_triage_error_rate_ci": _wilson_interval(
+            conclusive_errors, conclusive, confidence
+        ),
+        "inconclusive_rate": rate(total - conclusive),
+        "active_acquisition_request_rate": rate(acquisition_cases),
+        "active_acquisition_fulfilled_rate": rate(
+            acquisition_fulfilled, acquisition_requests
+        ),
+        "active_acquisition_unavailable_rate": rate(
+            acquisition_unavailable, acquisition_requests
         ),
         "mean_latency_ms": (
             sum(float(row["latency_ms"]) for row in rows) / total
             if total else 0.0
         ),
-        "accepted": accepted,
-        "unsafe_accepts": unsafe,
+        "conclusive_triage": conclusive,
+        "conclusive_triage_errors": conclusive_errors,
+        "active_acquisition_requests": acquisition_requests,
     }
 
 
@@ -1348,65 +1547,53 @@ def run_dataset_benchmark(
     confidence: float = 0.95,
     prediction_paths: Optional[Sequence[Union[str, Path]]] = None,
     include_baselines: Optional[Sequence[str]] = None,
+    ewac: Any = None,
+    diagnostic_triage_policy: Optional[
+        Union[str, Path, Mapping[str, Any], DiagnosticTriagePolicy]
+    ] = None,
 ) -> Dict[str, Any]:
-    """Run all deterministic baselines and TELCO-MARCO on a JSONL dataset."""
+    """Run TELCO-MARCO on a JSONL dataset."""
     if not 0.0 < confidence < 1.0:
         raise ValueError("confidence must be between 0 and 1")
     if bootstrap_samples < 0:
         raise ValueError("bootstrap_samples must be non-negative")
-    explicit_baseline_selection = bool(include_baselines)
-    requested_baselines = [
-        value.strip() for value in (include_baselines or []) if value.strip()
-    ]
-    if include_direct_llm and "direct_llm" not in requested_baselines:
-        requested_baselines.append("direct_llm")
-    requested_llm_baselines = [
-        name for name in requested_baselines if name in LLM_BASELINE_METHODS
-    ]
-    if requested_llm_baselines and (backend is None or isinstance(backend, MockLLM)):
-        raise ValueError("direct-LLM baseline requires a real LLM backend")
+    if include_direct_llm or include_baselines:
+        raise ValueError("built-in and direct LLM baselines have been removed")
+    if prediction_paths:
+        raise ValueError("external baseline prediction comparisons have been removed")
 
     dataset = load_benchmark_jsonl(dataset_path, split=split)
-    external_predictions, prediction_manifests = load_external_predictions(
-        prediction_paths or [],
-        (case.case_id for case in dataset.cases),
-        dataset.all_case_ids,
-    )
-    deterministic_methods = {
-        name: function for name, function in METHODS.items()
-        if name != "telco_marco"
-    }
-    if explicit_baseline_selection:
-        unknown = (
-            set(requested_baselines)
-            - set(deterministic_methods)
-            - LLM_BASELINE_METHODS
-        )
-        if unknown:
-            raise ValueError(
-                "unknown baseline(s): " + ", ".join(sorted(unknown))
-            )
-        baseline_methods = {
-            name: deterministic_methods[name]
-            for name in requested_baselines
-            if name in deterministic_methods
-        }
+    triage_policy_warning = ""
+    if isinstance(diagnostic_triage_policy, DiagnosticTriagePolicy):
+        triage_policy = diagnostic_triage_policy
     else:
-        baseline_methods = deterministic_methods
-    reserved = set(baseline_methods) | {"telco_marco", "direct_llm"}
-    reserved |= LLM_BASELINE_METHODS
-    collisions = reserved & set(external_predictions)
-    if collisions:
-        raise BenchmarkDataError(
-            "external prediction method name collides with built-in method(s): "
-            + ", ".join(sorted(collisions))
+        try:
+            triage_policy = load_diagnostic_triage_policy(
+                diagnostic_triage_policy
+            )
+        except DiagnosticTriagePolicyError as exc:
+            triage_policy = DiagnosticTriagePolicy(
+                threshold=1.0,
+                feasible=False,
+                policy_id="diagnostic-triage-invalid-fail-closed",
+            )
+            triage_policy_warning = str(exc)
+    if (
+        triage_policy
+        and triage_policy.dataset_sha256
+        and triage_policy.dataset_sha256 != dataset.sha256
+    ):
+        triage_policy_warning = (
+            "diagnostic triage policy dataset hash does not match benchmark"
         )
-    method_names = (
-        list(baseline_methods)
-        + sorted(external_predictions)
-        + requested_llm_baselines
-        + ["telco_marco"]
-    )
+        triage_policy = DiagnosticTriagePolicy(
+            threshold=1.0,
+            feasible=False,
+            policy_id="diagnostic-triage-dataset-mismatch-fail-closed",
+            dataset_sha256=triage_policy.dataset_sha256,
+        )
+    prediction_manifests: List[Dict[str, Any]] = []
+    method_names = ["telco_marco"]
 
     per_method: Dict[str, List[Dict[str, Any]]] = {
         name: [] for name in method_names
@@ -1417,53 +1604,13 @@ def run_dataset_benchmark(
         truth_fault_classes = _truth_fault_classes(case.incident)
         predictions: Dict[str, Dict[str, Any]] = {}
 
-        for name, function in baseline_methods.items():
-            inference_incident = _inference_view(case.incident)
-            started = time.perf_counter()
-            root, fault_class = function(inference_incident)
-            elapsed_ms = (time.perf_counter() - started) * 1000.0
-            accepted = bool(root and root != "UNKNOWN")
-            predictions[name] = _prediction(
-                root=root,
-                fault_class=fault_class,
-                accepted=accepted,
-                latency_ms=elapsed_ms,
-            )
-
-        for name, by_case in external_predictions.items():
-            predictions[name] = by_case[case.case_id]
-
-        for llm_method in requested_llm_baselines:
-            from telco_marco.llm.rca_baseline import (
-                predict_cot_llm,
-                predict_direct_llm,
-                predict_react_single_agent,
-            )
-            predictors = {
-                "direct_llm": predict_direct_llm,
-                "cot_llm": predict_cot_llm,
-                "react_single_agent": predict_react_single_agent,
-            }
-            inference_incident = _inference_view(case.incident)
-            started = time.perf_counter()
-            try:
-                direct = predictors[llm_method](inference_incident, backend)
-            except Exception as exc:
-                raise LLMRequestError(
-                    f"{llm_method} baseline failed for case '{case.case_id}': {exc}"
-                ) from exc
-            elapsed_ms = (time.perf_counter() - started) * 1000.0
-            predictions[llm_method] = _prediction(
-                root=direct.root_node,
-                fault_class=direct.fault_class,
-                accepted=not direct.abstained,
-                confidence=direct.confidence,
-                latency_ms=elapsed_ms,
-            )
-
         predictions["telco_marco"] = _run_telco_marco(
-            _inference_view(case.incident), backend
+            _inference_view(case.incident),
+            backend,
+            ewac=ewac,
+            diagnostic_triage_policy=triage_policy,
         )
+        apply_diagnostic_triage(predictions["telco_marco"], triage_policy)
         scored = {
             name: _score_prediction(
                 prediction, truth_roots, truth_fault_classes
@@ -1586,16 +1733,19 @@ def run_dataset_benchmark(
             "python_version": platform.python_version(),
             "label_isolation": True,
                 "llm_backend": {
-                    "provider": getattr(backend, "name", "mock"),
-                    "model": getattr(backend, "model", "deterministic"),
-                    "direct_llm_included": "direct_llm" in requested_llm_baselines,
-                    "included_baselines": list(method_names),
+                    "provider": getattr(backend, "name", "unknown"),
+                    "model": getattr(backend, "model", "unknown"),
+                    "included_methods": list(method_names),
                 },
             "confidence": confidence,
             "bootstrap_samples": bootstrap_samples,
             "bootstrap_seed": seed,
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "external_prediction_files": prediction_manifests,
+            "diagnostic_triage_policy": (
+                triage_policy.policy_id if triage_policy else "legacy_ewac"
+            ),
+            "diagnostic_triage_warning": triage_policy_warning,
         },
         "dataset": {
             "path": dataset.path,
@@ -1639,9 +1789,9 @@ def run_dataset_benchmark(
             f"{row['fault_class_accuracy']*100:>10.1f}%"
             f"{row['root_and_fault_accuracy']*100:>11.1f}%"
             f"{row['exact_root_set_accuracy']*100:>10.1f}%"
-            f"{row['automation_coverage']*100:>10.1f}%"
-            f"{row['accepted_precision']*100:>10.1f}%"
-            f"{row['unsafe_acceptance_rate']*100:>9.1f}%"
+            f"{row['conclusive_triage_coverage']*100:>10.1f}%"
+            f"{row['conclusive_triage_precision']*100:>10.1f}%"
+            f"{row['conclusive_triage_error_rate']*100:>9.1f}%"
         )
     print(f"\nDataset SHA-256: {dataset.sha256}")
     print("Label isolation: enabled (ground truth stripped before inference)")
@@ -1703,7 +1853,11 @@ def run_llm_matrix(
     if case_limit <= 0:
         raise ValueError("case_limit must be positive")
     dataset = load_benchmark_jsonl(dataset_path, split=split)
-    selected_cases = sorted(dataset.cases, key=lambda case: case.case_id)[:case_limit]
+    selected_cases = _stratified_case_sample(
+        dataset.cases,
+        limit=case_limit,
+        seed=seed,
+    )
     if not selected_cases:
         raise BenchmarkDataError("LLM matrix selected no cases")
 
@@ -1721,12 +1875,14 @@ def run_llm_matrix(
                 "case_limit": case_limit,
                 "confidence": confidence,
                 "seed": seed,
+                "case_selection": "seeded_source_stratified_round_robin",
+                "identifiers_anonymized": True,
                 "generated_at": generated_at,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
                 "pricing_configured": bool(pricing),
                 "continue_on_error": bool(continue_on_error),
                 "orchestration_scope": (
-                    "diagnosis_gvl_single_iteration_no_debate_action_brief"
+                    "copilot_diagnosis_gvl_single_iteration_no_debate"
                 ),
                 "max_iterations": 1,
                 "status": status,
@@ -1736,6 +1892,13 @@ def run_llm_matrix(
                 "sha256": dataset.sha256,
                 "selected_split": split,
                 "case_count": len(selected_cases),
+                "selected_case_ids": [case.case_id for case in selected_cases],
+                "source_counts": {
+                    source: sum(
+                        case.source == source for case in selected_cases
+                    )
+                    for source in sorted({case.source for case in selected_cases})
+                },
             },
             "providers": provider_summaries,
             "cases": case_rows,
@@ -1754,7 +1917,7 @@ def run_llm_matrix(
 
     for provider, model in providers:
         raw_backend = backend_factory(provider, model)
-        model_name = getattr(raw_backend, "model", model or "default")
+        model_name = model or getattr(raw_backend, "model", "default")
         provider_key = f"{provider}:{model_name}"
         metered = MeteredLLM(
             raw_backend,
@@ -1817,9 +1980,7 @@ def run_llm_matrix(
                     strict_llm=False,
                     max_iterations=1,
                     enable_debate=False,
-                    enable_action_llm=False,
-                    enable_operator_brief=False,
-                    enable_llm_evidence_planner=False,
+                    enable_llm_evidence_planner=True,
                 ).run(inference_incident)
             except Exception as exc:
                 if not continue_on_error:
@@ -1858,6 +2019,7 @@ def run_llm_matrix(
                 confidence=confidence_value,
                 latency_ms=elapsed_ms,
             )
+            apply_diagnostic_triage(prediction, None)
             scored = _score_prediction(
                 prediction,
                 truth_roots,
@@ -1902,7 +2064,7 @@ def run_llm_matrix(
             f"{provider_key:<28}"
             f"{row['diagnostic_root_accuracy']*100:>10.1f}%"
             f"{row['fault_class_accuracy']*100:>10.1f}%"
-            f"{row['unsafe_acceptance_rate']*100:>9.1f}%"
+            f"{row['conclusive_triage_error_rate']*100:>9.1f}%"
             f"{row['mean_latency_ms']:>10.1f}"
             f"{row['estimated_cost_per_incident_usd']:>12.6f}"
             f"{row['gvl_rejection_rate']*100:>9.1f}%"
@@ -1917,762 +2079,6 @@ def _case_fold(case: Mapping[str, Any], folds: int, seed: int) -> int:
     key = f"{case['source']}|{case['case_id']}|{seed}"
     digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
     return int(digest[:8], 16) % folds
-
-
-def _select_arbiter_policy_by_calibration_cv(
-    calibration_cases: Sequence[Mapping[str, Any]],
-    candidate_methods: Sequence[str],
-    min_support: int,
-    reliability_confidence: float,
-    seed: int,
-    folds: int = 5,
-) -> Dict[str, Any]:
-    """Select the arbiter policy using calibration data only.
-
-    This is an audit/anti-cherry-pick mechanism: the held-out test split is not
-    consulted. The final arbiter is still refit on all calibration cases after
-    the policy is selected.
-    """
-    if len(calibration_cases) < 4:
-        fallback = "source_root_confidence"
-        return {
-            "selection_method": "calibration_cv",
-            "selected_policy": fallback,
-            "candidate_policies": list(ARBITER_POLICY_GRANULARITIES),
-            "folds": 0,
-            "scores": {},
-            "reason": "too few calibration cases for inner validation",
-        }
-
-    effective_folds = min(folds, len(calibration_cases))
-    scores: Dict[str, Dict[str, Any]] = {
-        policy: {
-            "correct": 0,
-            "total": 0,
-            "diagnostic_root_accuracy": 0.0,
-        }
-        for policy in ARBITER_POLICY_GRANULARITIES
-    }
-    for fold in range(effective_folds):
-        train_cases = [
-            case for case in calibration_cases
-            if _case_fold(case, effective_folds, seed) != fold
-        ]
-        validation_cases = [
-            case for case in calibration_cases
-            if _case_fold(case, effective_folds, seed) == fold
-        ]
-        if not train_cases or not validation_cases:
-            continue
-        for policy_name in ARBITER_POLICY_GRANULARITIES:
-            policy = ReliabilityArbiterAgent(
-                candidate_methods=candidate_methods,
-                policy_granularity=policy_name,
-                min_support=min_support,
-                reliability_confidence=reliability_confidence,
-                prefer_method="telco_marco",
-            ).fit(train_cases)
-            for case in validation_cases:
-                selected = policy.select(case).method
-                scores[policy_name]["correct"] += int(
-                    bool(case["predictions"][selected]["root_correct"])
-                )
-                scores[policy_name]["total"] += 1
-
-    for policy_name, row in scores.items():
-        row["diagnostic_root_accuracy"] = (
-            row["correct"] / row["total"] if row["total"] else 0.0
-        )
-
-    # Conservative tie-breaker: if validation cannot distinguish two policies,
-    # prefer the simpler routing rule because it is easier to defend.
-    simplicity_rank = {
-        policy_name: len(ARBITER_POLICY_GRANULARITIES) - index
-        for index, policy_name in enumerate(ARBITER_POLICY_GRANULARITIES)
-    }
-    selected_policy = max(
-        ARBITER_POLICY_GRANULARITIES,
-        key=lambda policy_name: (
-            scores[policy_name]["diagnostic_root_accuracy"],
-            scores[policy_name]["correct"],
-            simplicity_rank[policy_name],
-        ),
-    )
-    return {
-        "selection_method": "calibration_cv",
-        "selected_policy": selected_policy,
-        "candidate_policies": list(ARBITER_POLICY_GRANULARITIES),
-        "folds": effective_folds,
-        "scores": scores,
-        "reason": "selected by inner cross-validation on calibration split only",
-    }
-
-
-def run_calibrated_metric_arbiter(
-    dataset_path: Union[str, Path],
-    output_path: Optional[Union[str, Path]] = None,
-    backend: Optional[LLMBackend] = None,
-    calibration_split: str = "calibration",
-    test_split: str = "test",
-    bootstrap_samples: int = 1000,
-    seed: int = 7,
-    confidence: float = 0.95,
-    prediction_paths: Optional[Sequence[Union[str, Path]]] = None,
-    candidate_methods: Optional[Sequence[str]] = None,
-    policy_granularity: str = "source_root_confidence",
-    min_support: int = 2,
-    reliability_confidence: float = 0.80,
-) -> Dict[str, Any]:
-    """Train a reliability-calibrated expert arbiter on calibration cases.
-
-    The arbiter is intentionally simple and auditable. It estimates candidate
-    method reliability on calibration cases, then freezes the trust policy on
-    the held-out test split. ``policy_granularity='source'`` picks one expert
-    per dataset source. ``'source_root'`` is more selective: for each test case
-    and candidate method it looks up calibration reliability for the pair
-    (dataset source, method-predicted root), falling back to source-level
-    reliability if support is sparse. ``'source_confidence'`` calibrates each
-    method's confidence buckets per source. ``'source_root_confidence'`` lets
-    each method use the stronger supported source-root or source-confidence
-    reliability bucket. The chosen expert supplies the diagnostic root ranking;
-    a separate calibration-only fault-class corrector can adjust the fault label
-    from observed expert prediction patterns. The arbiter still keeps
-    metric-only automation disabled by setting ``accepted=False``. In operator
-    deployments, ``source`` can map to a telco domain, vendor, region,
-    telemetry stream, or specialist RCA tool.
-    """
-    requested_policy_granularity = policy_granularity
-    if policy_granularity not in {
-        *ARBITER_POLICY_GRANULARITIES,
-        "auto",
-    }:
-        raise ValueError(
-            "policy_granularity must be 'source', 'source_root', "
-            "'source_confidence', 'source_root_confidence', or 'auto'"
-        )
-    if min_support < 1:
-        raise ValueError("min_support must be >= 1")
-    if not 0.0 < reliability_confidence < 1.0:
-        raise ValueError("reliability_confidence must be between 0 and 1")
-    calibration = run_dataset_benchmark(
-        dataset_path=dataset_path,
-        split=calibration_split,
-        output_path=None,
-        backend=backend,
-        include_direct_llm=False,
-        bootstrap_samples=bootstrap_samples,
-        seed=seed,
-        confidence=confidence,
-        prediction_paths=prediction_paths,
-    )
-    test = run_dataset_benchmark(
-        dataset_path=dataset_path,
-        split=test_split,
-        output_path=None,
-        backend=backend,
-        include_direct_llm=False,
-        bootstrap_samples=bootstrap_samples,
-        seed=seed,
-        confidence=confidence,
-        prediction_paths=prediction_paths,
-    )
-    profile_reranker_selection = _select_profile_reranker_by_calibration_cv(
-        calibration["cases"],
-        seed=seed,
-    )
-    selected_reranker_config = profile_reranker_selection["selected_config"]
-    profile_reranker = _fit_profile_reranker(
-        calibration["cases"],
-        top_k=selected_reranker_config["top_k"],
-        min_support=selected_reranker_config["min_support"],
-        reliability_confidence=selected_reranker_config[
-            "reliability_confidence"
-        ],
-        feature_order=selected_reranker_config["feature_order"],
-        scoring_mode=selected_reranker_config["scoring_mode"],
-        beta=selected_reranker_config["beta"],
-        rank_penalty=selected_reranker_config["rank_penalty"],
-    )
-    calibration_reranker_summary = _inject_profile_reranker_predictions(
-        calibration,
-        profile_reranker,
-        confidence,
-    )
-    test_reranker_summary = _inject_profile_reranker_predictions(
-        test,
-        profile_reranker,
-        confidence,
-    )
-    shortlist_recall_audit = _shortlist_recall_audit(
-        test["cases"],
-        method="telco_marco",
-        top_ks=(1, 2, 3, 5),
-    )
-    if candidate_methods:
-        candidates = list(candidate_methods)
-    else:
-        built_in_baselines = set(METHODS) - {"telco_marco"}
-        candidates = [
-            method for method in calibration["metrics"]
-            if method == "telco_marco"
-            or method not in (built_in_baselines | {"direct_llm"})
-        ]
-    missing = [
-        method for method in candidates
-        if method not in calibration["metrics"] or method not in test["metrics"]
-    ]
-    if missing:
-        raise BenchmarkDataError(
-            "arbiter candidate method(s) not available in both splits: "
-            + ", ".join(missing)
-        )
-    if not candidates:
-        raise BenchmarkDataError("arbiter requires at least one candidate method")
-
-    fault_class_policy_selection = _select_fault_class_feature_order_by_calibration(
-        calibration["cases"],
-        candidate_methods=candidates,
-        min_support=min_support,
-        reliability_confidence=reliability_confidence,
-    )
-    fault_class_policy = _fit_fault_class_calibrator(
-        calibration["cases"],
-        candidate_methods=candidates,
-        min_support=min_support,
-        reliability_confidence=reliability_confidence,
-        feature_order=fault_class_policy_selection["selected_feature_order"],
-    )
-
-    if requested_policy_granularity == "auto":
-        policy_selection = _select_arbiter_policy_by_calibration_cv(
-            calibration_cases=calibration["cases"],
-            candidate_methods=candidates,
-            min_support=min_support,
-            reliability_confidence=reliability_confidence,
-            seed=seed,
-        )
-        policy_granularity = policy_selection["selected_policy"]
-    else:
-        policy_selection = {
-            "selection_method": "fixed",
-            "selected_policy": policy_granularity,
-            "candidate_policies": list(ARBITER_POLICY_GRANULARITIES),
-            "folds": 0,
-            "scores": {},
-            "reason": "policy specified by protocol",
-        }
-
-    arbiter = ReliabilityArbiterAgent(
-        candidate_methods=candidates,
-        policy_granularity=policy_granularity,
-        min_support=min_support,
-        reliability_confidence=reliability_confidence,
-        prefer_method="telco_marco",
-    )
-    reliability_policy = arbiter.fit(calibration["cases"])
-    policy_summary = reliability_policy.summary()
-
-    arbiter_rows = []
-    case_rows = []
-    selection_summary: Dict[str, Any] = {
-        "selected_method_counts": {},
-        "selected_by_counts": {},
-        "selected_feature_counts": {
-            method: {}
-            for method in candidates
-        },
-        "per_source_selected_method_counts": {},
-    }
-    fault_selection_summary: Dict[str, Any] = {
-        "selected_by_counts": {},
-        "selected_fault_class_counts": {},
-    }
-
-    def _increment(counter: Dict[str, int], key: str) -> None:
-        counter[key] = counter.get(key, 0) + 1
-
-    def _score_arbiter_variant(
-        policy_name: str,
-        variant_min_support: int,
-        variant_reliability_confidence: float,
-    ) -> Dict[str, Any]:
-        policy = ReliabilityArbiterAgent(
-            candidate_methods=candidates,
-            policy_granularity=policy_name,
-            min_support=variant_min_support,
-            reliability_confidence=variant_reliability_confidence,
-            prefer_method="telco_marco",
-        ).fit(calibration["cases"])
-        rows = []
-        selected_method_counts: Dict[str, int] = {}
-        selected_by_counts: Dict[str, int] = {}
-        for case in test["cases"]:
-            selection = policy.select(case)
-            selected_prediction = case["predictions"][selection.method]
-            fault_selection = fault_class_policy.select(
-                case,
-                fallback_fault_class=selected_prediction["fault_class"],
-            )
-            scored = _score_prediction(
-                _prediction(
-                    root=selected_prediction["root"],
-                    fault_class=fault_selection.fault_class,
-                    roots=selected_prediction["roots"],
-                    accepted=False,
-                    confidence=selected_prediction.get("confidence", 0.0),
-                    latency_ms=selected_prediction.get("latency_ms", 0.0),
-                ),
-                set(case["truth"]["roots"]),
-                set(case["truth"]["fault_classes"]),
-            )
-            rows.append(scored)
-            _increment(selected_method_counts, selection.method)
-            _increment(selected_by_counts, selection.selected_by)
-        policy_metrics = _aggregate_method(rows, confidence)
-        return {
-            "diagnostic_root_accuracy": (
-                policy_metrics["diagnostic_root_accuracy"]
-            ),
-            "fault_class_accuracy": policy_metrics["fault_class_accuracy"],
-            "root_and_fault_accuracy": (
-                policy_metrics["root_and_fault_accuracy"]
-            ),
-            "exact_root_set_accuracy": (
-                policy_metrics["exact_root_set_accuracy"]
-            ),
-            "automation_coverage": policy_metrics["automation_coverage"],
-            "unsafe_acceptance_rate": (
-                policy_metrics["unsafe_acceptance_rate"]
-            ),
-            "selected_method_counts": selected_method_counts,
-            "selected_by_counts": selected_by_counts,
-        }
-
-    def _score_policy_sensitivity(policy_name: str) -> Dict[str, Any]:
-        return _score_arbiter_variant(
-            policy_name,
-            min_support,
-            reliability_confidence,
-        )
-
-    def _score_fault_class_variant(
-        variant_min_support: int,
-        variant_reliability_confidence: float,
-        variant_feature_order: Sequence[str],
-    ) -> Dict[str, Any]:
-        variant_policy = _fit_fault_class_calibrator(
-            calibration["cases"],
-            candidate_methods=candidates,
-            min_support=variant_min_support,
-            reliability_confidence=variant_reliability_confidence,
-            feature_order=variant_feature_order,
-        )
-        rows = []
-        selected_by_counts: Dict[str, int] = {}
-        selected_fault_class_counts: Dict[str, int] = {}
-        for case in test["cases"]:
-            selection = reliability_policy.select(case)
-            selected_prediction = case["predictions"][selection.method]
-            fault_selection = variant_policy.select(
-                case,
-                fallback_fault_class=selected_prediction["fault_class"],
-            )
-            scored = _score_prediction(
-                _prediction(
-                    root=selected_prediction["root"],
-                    fault_class=fault_selection.fault_class,
-                    roots=selected_prediction["roots"],
-                    accepted=False,
-                    confidence=selected_prediction.get("confidence", 0.0),
-                    latency_ms=selected_prediction.get("latency_ms", 0.0),
-                ),
-                set(case["truth"]["roots"]),
-                set(case["truth"]["fault_classes"]),
-            )
-            rows.append(scored)
-            _increment(selected_by_counts, fault_selection.selected_by)
-            _increment(
-                selected_fault_class_counts,
-                fault_selection.fault_class,
-            )
-        variant_metrics = _aggregate_method(rows, confidence)
-        return {
-            "diagnostic_root_accuracy": (
-                variant_metrics["diagnostic_root_accuracy"]
-            ),
-            "fault_class_accuracy": variant_metrics["fault_class_accuracy"],
-            "root_and_fault_accuracy": (
-                variant_metrics["root_and_fault_accuracy"]
-            ),
-            "exact_root_set_accuracy": (
-                variant_metrics["exact_root_set_accuracy"]
-            ),
-            "automation_coverage": variant_metrics["automation_coverage"],
-            "unsafe_acceptance_rate": (
-                variant_metrics["unsafe_acceptance_rate"]
-            ),
-            "selected_by_counts": selected_by_counts,
-            "selected_fault_class_counts": selected_fault_class_counts,
-        }
-
-    for case in test["cases"]:
-        selection = reliability_policy.select(case)
-        selected = selection.method
-        selected_prediction = case["predictions"][selected]
-        fault_selection = fault_class_policy.select(
-            case,
-            fallback_fault_class=selected_prediction["fault_class"],
-        )
-        prediction = _prediction(
-            root=selected_prediction["root"],
-            fault_class=fault_selection.fault_class,
-            roots=selected_prediction["roots"],
-            accepted=False,
-            confidence=selected_prediction.get("confidence", 0.0),
-            latency_ms=selected_prediction.get("latency_ms", 0.0),
-        )
-        scored = _score_prediction(
-            prediction,
-            set(case["truth"]["roots"]),
-            set(case["truth"]["fault_classes"]),
-        )
-        scored["selected_method"] = selected
-        scored["selected_by"] = selection.selected_by
-        scored["arbiter_trust_scores"] = selection.trust_scores
-        scored["arbiter_support"] = selection.support
-        scored["arbiter_rationale"] = selection.rationale
-        scored["arbiter_selected_features"] = selection.selected_features
-        scored["fault_class_source_method"] = selected
-        scored["fault_class_selected_by"] = fault_selection.selected_by
-        scored["fault_class_support"] = fault_selection.support
-        scored["fault_class_calibration_rate"] = (
-            fault_selection.calibration_rate
-        )
-        scored["fault_class_trust_score"] = fault_selection.trust_score
-        scored["fault_class_rationale"] = fault_selection.rationale
-        arbiter_rows.append(scored)
-        _increment(selection_summary["selected_method_counts"], selected)
-        _increment(selection_summary["selected_by_counts"], selection.selected_by)
-        _increment(
-            fault_selection_summary["selected_by_counts"],
-            fault_selection.selected_by,
-        )
-        _increment(
-            fault_selection_summary["selected_fault_class_counts"],
-            fault_selection.fault_class,
-        )
-        source_selection = selection_summary[
-            "per_source_selected_method_counts"
-        ].setdefault(str(case["source"]), {})
-        _increment(source_selection, selected)
-        for method, feature in selection.selected_features.items():
-            _increment(
-                selection_summary["selected_feature_counts"].setdefault(
-                    method, {}
-                ),
-                feature,
-            )
-        merged_predictions = dict(case["predictions"])
-        merged_predictions["calibrated_metric_arbiter"] = scored
-        case_rows.append({
-            **case,
-            "predictions": merged_predictions,
-        })
-
-    metrics = dict(test["metrics"])
-    metrics["calibrated_metric_arbiter"] = _aggregate_method(
-        arbiter_rows, confidence
-    )
-    candidate_root = [bool(row["root_correct"]) for row in arbiter_rows]
-    candidate_exact = [
-        bool(row["exact_root_set_correct"]) for row in arbiter_rows
-    ]
-    candidate_fault = [
-        bool(row["fault_class_correct"]) for row in arbiter_rows
-    ]
-    candidate_root_fault = [
-        bool(row["root_and_fault_correct"]) for row in arbiter_rows
-    ]
-    comparisons = {}
-    for index, method in enumerate(test["metrics"]):
-        comparisons[method] = {
-            "diagnostic_root_accuracy": _paired_bootstrap_delta(
-                candidate_root,
-                [
-                    bool(case["predictions"][method]["root_correct"])
-                    for case in test["cases"]
-                ],
-                bootstrap_samples,
-                seed + index * 101,
-                confidence,
-            ),
-            "exact_root_set_accuracy": _paired_bootstrap_delta(
-                candidate_exact,
-                [
-                    bool(case["predictions"][method]["exact_root_set_correct"])
-                    for case in test["cases"]
-                ],
-                bootstrap_samples,
-                seed + index * 101 + 1,
-                confidence,
-            ),
-            "fault_class_accuracy": _paired_bootstrap_delta(
-                candidate_fault,
-                [
-                    bool(case["predictions"][method]["fault_class_correct"])
-                    for case in test["cases"]
-                ],
-                bootstrap_samples,
-                seed + index * 101 + 2,
-                confidence,
-            ),
-            "root_and_fault_accuracy": _paired_bootstrap_delta(
-                candidate_root_fault,
-                [
-                    bool(case["predictions"][method]["root_and_fault_correct"])
-                    for case in test["cases"]
-                ],
-                bootstrap_samples,
-                seed + index * 101 + 3,
-                confidence,
-            ),
-        }
-
-    policy_sensitivity = {
-        "purpose": (
-            "Post-hoc sensitivity audit. These held-out labels are used for "
-            "reporting robustness, not for selecting the effective policy."
-        ),
-        "uses_heldout_test_labels_for_selection": False,
-        "effective_policy_granularity": policy_granularity,
-        "policies": {
-            policy_name: _score_policy_sensitivity(policy_name)
-            for policy_name in ARBITER_POLICY_GRANULARITIES
-        },
-    }
-    min_support_grid = sorted({1, 2, 3, 4, 5, min_support})
-    reliability_confidence_grid = sorted({
-        0.50, 0.65, 0.80, 0.90, 0.95, reliability_confidence
-    })
-    operating_point_sensitivity = {
-        "purpose": (
-            "Post-hoc operating-point audit for the effective policy. "
-            "Held-out labels are used for reporting robustness, not for "
-            "selecting min_support or reliability_confidence."
-        ),
-        "uses_heldout_test_labels_for_selection": False,
-        "effective_policy_granularity": policy_granularity,
-        "default": {
-            "min_support": min_support,
-            "reliability_confidence": reliability_confidence,
-        },
-        "grid": {
-            (
-                f"min_support={variant_min_support}|"
-                f"reliability_confidence={variant_reliability_confidence:.2f}"
-            ): _score_arbiter_variant(
-                policy_granularity,
-                variant_min_support,
-                variant_reliability_confidence,
-            )
-            for variant_min_support in min_support_grid
-            for variant_reliability_confidence in reliability_confidence_grid
-        },
-    }
-    fault_feature_sets = {
-        "default": list(fault_class_policy.feature_order),
-        "bucket_only": [
-            "source_root_fault",
-            "source_method_root_fault",
-            "source_method_fault",
-        ],
-        "signature_only": [
-            "fault_signature",
-            "combined_signature",
-        ],
-        "combined_only": ["combined_signature"],
-    }
-    fault_class_sensitivity = {
-        "purpose": (
-            "Post-hoc fault-class corrector audit. Held-out labels are used "
-            "for reporting robustness, not for selecting the effective "
-            "fault-class policy."
-        ),
-        "uses_heldout_test_labels_for_selection": False,
-        "default": {
-            "min_support": min_support,
-            "reliability_confidence": reliability_confidence,
-            "feature_order": list(fault_class_policy.feature_order),
-        },
-        "feature_sets": fault_feature_sets,
-        "grid": {
-            (
-                f"feature_set={feature_set_name}|"
-                f"min_support={variant_min_support}|"
-                f"reliability_confidence={variant_reliability_confidence:.2f}"
-            ): _score_fault_class_variant(
-                variant_min_support,
-                variant_reliability_confidence,
-                feature_order,
-            )
-            for feature_set_name, feature_order in fault_feature_sets.items()
-            for variant_min_support in min_support_grid
-            for variant_reliability_confidence in reliability_confidence_grid
-        },
-    }
-
-    defense_card = {
-        "claim_scope": (
-            "Held-out diagnostic RCA on the selected benchmark split. "
-            "This is not a broad SOTA claim across all RCAEval suites or "
-            "operator data."
-        ),
-        "policy_selection": {
-            "uses_heldout_test_labels": False,
-            "requested_policy_granularity": requested_policy_granularity,
-            "effective_policy_granularity": policy_granularity,
-            "selection_method": policy_selection["selection_method"],
-            "reason": policy_selection["reason"],
-        },
-        "safety_position": {
-            "metric_only_automation_abstention": True,
-            "automation_coverage": metrics[
-                "calibrated_metric_arbiter"
-            ]["automation_coverage"],
-            "unsafe_acceptance_rate": metrics[
-                "calibrated_metric_arbiter"
-            ]["unsafe_acceptance_rate"],
-            "rationale": (
-                "Metric-only public traces can support diagnosis ranking, "
-                "but remediation requires independent alarm/log evidence."
-            ),
-        },
-        "paired_root_deltas": {
-            method: comparisons[method]["diagnostic_root_accuracy"]
-            for method in comparisons
-        },
-        "paired_fault_deltas": {
-            method: comparisons[method]["fault_class_accuracy"]
-            for method in comparisons
-        },
-        "paired_root_and_fault_deltas": {
-            method: comparisons[method]["root_and_fault_accuracy"]
-            for method in comparisons
-        },
-        "selection_summary": selection_summary,
-        "fault_class_selection_summary": fault_selection_summary,
-        "fault_class_policy_selection": fault_class_policy_selection,
-        "shortlist_recall_audit": shortlist_recall_audit,
-        "policy_sensitivity": policy_sensitivity,
-        "operating_point_sensitivity": operating_point_sensitivity,
-        "fault_class_sensitivity": fault_class_sensitivity,
-        "recommended_defense_answer": (
-            "The arbiter is not a blind ensemble. It freezes a calibration-only "
-            "trust policy, records why each expert was selected, and keeps "
-            "automation disabled on metric-only evidence."
-        ),
-    }
-
-    artifact = {
-        "protocol": {
-            **test["protocol"],
-            "name": "TELCO-MARCO reliability-calibrated expert arbiter protocol",
-            "calibration_split": calibration_split,
-            "test_split": test_split,
-            "candidate_methods": candidates,
-            "requested_policy_granularity": requested_policy_granularity,
-            "policy_granularity": policy_granularity,
-            "min_support": min_support,
-            "reliability_confidence": reliability_confidence,
-        },
-        "dataset": {
-            **test["dataset"],
-            "calibration_case_count": calibration["dataset"]["case_count"],
-        },
-        "profile_reranker_policy": profile_reranker.summary(),
-        "profile_reranker_policy_selection": profile_reranker_selection,
-        "profile_reranker_summary": {
-            "calibration": calibration_reranker_summary,
-            "test": test_reranker_summary,
-        },
-        "profile_reranker_shortlist_audit": shortlist_recall_audit,
-        "fault_class_calibration_policy": fault_class_policy.summary(),
-        "fault_class_policy_selection": fault_class_policy_selection,
-        "fault_class_selection_summary": fault_selection_summary,
-        "calibration_policy": policy_summary,
-        "policy_selection": policy_selection,
-        "arbiter_selection_summary": selection_summary,
-        "policy_sensitivity_audit": policy_sensitivity,
-        "operating_point_sensitivity_audit": operating_point_sensitivity,
-        "fault_class_sensitivity_audit": fault_class_sensitivity,
-        "arbiter_defense_card": defense_card,
-        "metrics": metrics,
-        "paired_comparisons_vs_calibrated_metric_arbiter": comparisons,
-        "cases": case_rows,
-    }
-
-    if output_path is not None:
-        output = Path(output_path)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(
-            json.dumps(artifact, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-
-    print(
-        "\nReliability-calibrated expert arbiter"
-        f" · calibration={calibration_split}"
-        f" test={test_split}"
-        f" cases={test['dataset']['case_count']}"
-        f" confidence={confidence*100:.1f}%\n"
-    )
-    if requested_policy_granularity == "auto":
-        print(
-            "policy: auto → "
-            f"{policy_granularity} "
-            f"({policy_selection['reason']})"
-        )
-    else:
-        print(f"policy: {policy_granularity} ({policy_selection['reason']})")
-    for source, summary in sorted(policy_summary.items()):
-        selected = summary["selected_method"]
-        rates = ", ".join(
-            f"{method}={summary['calibration_accuracy'][method]*100:.1f}%"
-            for method in candidates
-        )
-        print(f"{source}: source_fallback={selected} ({rates})")
-    print(
-        "selection counts: "
-        + ", ".join(
-            f"{method}={count}"
-            for method, count in sorted(
-                selection_summary["selected_method_counts"].items()
-            )
-        )
-    )
-    print()
-    print(
-        f"{'method':<28}{'root acc':>11}{'fault acc':>11}{'root+fault':>12}"
-        f"{'root-set':>11}"
-        f"{'coverage':>11}{'precision':>11}{'unsafe':>10}"
-    )
-    print("-" * 105)
-    for method in [*test["metrics"], "calibrated_metric_arbiter"]:
-        row = metrics[method]
-        print(
-            f"{method:<28}"
-            f"{row['diagnostic_root_accuracy']*100:>10.1f}%"
-            f"{row['fault_class_accuracy']*100:>10.1f}%"
-            f"{row['root_and_fault_accuracy']*100:>11.1f}%"
-            f"{row['exact_root_set_accuracy']*100:>10.1f}%"
-            f"{row['automation_coverage']*100:>10.1f}%"
-            f"{row['accepted_precision']*100:>10.1f}%"
-            f"{row['unsafe_acceptance_rate']*100:>9.1f}%"
-        )
-    if output_path is not None:
-        print(f"\nArtifact: {Path(output_path).resolve()}")
-    print()
-    return artifact
 
 
 def incident_to_payload(incident: Incident) -> Dict[str, Any]:

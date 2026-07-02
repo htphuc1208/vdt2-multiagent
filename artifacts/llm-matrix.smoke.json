@@ -1,7 +1,7 @@
 {
   "protocol": {
     "name": "TELCO-MARCO LLM provider matrix",
-    "version": "1.0",
+    "version": "2.0-copilot",
     "software_version": "0.1.0",
     "label_isolation": true,
     "case_limit": 1,
@@ -11,7 +11,7 @@
     "updated_at": "2026-06-29T00:34:52.098279+00:00",
     "pricing_configured": true,
     "continue_on_error": true,
-    "orchestration_scope": "diagnosis_gvl_single_iteration_no_debate_action_brief",
+    "orchestration_scope": "copilot_diagnosis_gvl_single_iteration_no_debate",
     "max_iterations": 1,
     "status": "complete"
   },
@@ -44,24 +44,7 @@
         0.20654931437723745,
         1.0
       ],
-      "automation_coverage": 0.0,
-      "automation_coverage_ci": [
-        0.0,
-        0.7934506856227626
-      ],
-      "accepted_precision": 0.0,
-      "accepted_precision_ci": [
-        0.0,
-        0.0
-      ],
-      "unsafe_acceptance_rate": 0.0,
-      "unsafe_acceptance_rate_ci": [
-        0.0,
-        0.7934506856227626
-      ],
       "mean_latency_ms": 17039.024418001645,
-      "accepted": 0,
-      "unsafe_accepts": 0,
       "provider": "openai",
       "model": "gpt-4o-mini",
       "provider_key": "openai:gpt-4o-mini",
@@ -78,7 +61,16 @@
       "guardrail_rejection_rate": 0.0,
       "completed_cases": 1,
       "case_errors": 0,
-      "case_error_rate": 0.0
+      "case_error_rate": 0.0,
+      "conclusive_triage_coverage": 0,
+      "conclusive_triage_precision": 0.0,
+      "conclusive_triage_precision_ci": [
+        0.0,
+        0.0
+      ],
+      "conclusive_triage_error_rate": 0,
+      "inconclusive_rate": 1,
+      "conclusive_triage": 0
     },
     "deepseek:deepseek-v4-pro": {
       "n": 1,
@@ -102,24 +94,7 @@
         0.20654931437723745,
         1.0
       ],
-      "automation_coverage": 0.0,
-      "automation_coverage_ci": [
-        0.0,
-        0.7934506856227626
-      ],
-      "accepted_precision": 0.0,
-      "accepted_precision_ci": [
-        0.0,
-        0.0
-      ],
-      "unsafe_acceptance_rate": 0.0,
-      "unsafe_acceptance_rate_ci": [
-        0.0,
-        0.7934506856227626
-      ],
       "mean_latency_ms": 104834.97228600027,
-      "accepted": 0,
-      "unsafe_accepts": 0,
       "provider": "deepseek",
       "model": "deepseek-v4-pro",
       "provider_key": "deepseek:deepseek-v4-pro",
@@ -136,7 +111,16 @@
       "guardrail_rejection_rate": 0.0,
       "completed_cases": 1,
       "case_errors": 0,
-      "case_error_rate": 0.0
+      "case_error_rate": 0.0,
+      "conclusive_triage_coverage": 0,
+      "conclusive_triage_precision": 0.0,
+      "conclusive_triage_precision_ci": [
+        0.0,
+        0.0
+      ],
+      "conclusive_triage_error_rate": 0,
+      "inconclusive_rate": 1,
+      "conclusive_triage": 0
     }
   },
   "cases": [
@@ -147,12 +131,13 @@
           "case_id": "RCAEval-RE1-OB-adservice_cpu-3",
           "root": "adservice",
           "fault_class": "cpu",
-          "accepted": false,
           "root_correct": true,
           "fault_class_correct": true,
           "root_and_fault_correct": true,
-          "unsafe_accept": false,
-          "latency_ms": 17039.024418001645
+          "latency_ms": 17039.024418001645,
+          "diagnosis_accepted": false,
+          "triage_status": "inconclusive",
+          "unsafe_diagnostic_triage": false
         }
       ]
     },
@@ -163,12 +148,13 @@
           "case_id": "RCAEval-RE1-OB-adservice_cpu-3",
           "root": "adservice",
           "fault_class": "cpu",
-          "accepted": false,
           "root_correct": true,
           "fault_class_correct": true,
           "root_and_fault_correct": true,
-          "unsafe_accept": false,
-          "latency_ms": 104834.97228600027
+          "latency_ms": 104834.97228600027,
+          "diagnosis_accepted": false,
+          "triage_status": "inconclusive",
+          "unsafe_diagnostic_triage": false
         }
       ]
     }

@@ -11,10 +11,7 @@ def _trace_has(bb: Blackboard, agent: str) -> bool:
 
 def _item(agent: str, role: str, active: bool, artifact: str,
           guardrail: str, applicable: bool = True) -> LLMUsageItem:
-    if not applicable:
-        status = "not_applicable"
-    else:
-        status = "active" if active else "fallback"
+    status = "active" if applicable and active else "not_applicable"
     return LLMUsageItem(
         agent=agent,
         role=role,
@@ -70,9 +67,9 @@ def _rejection_counts(bb: Blackboard) -> dict:
 def build_llm_usage_audit(bb: Blackboard, backend=None) -> LLMUsageAudit:
     """Build a compact audit of LLM-first call sites.
 
-    The audit intentionally records both active LLM artifacts and deterministic
-    fallback paths. It is a governance/reporting artifact only; it does not alter
-    RCA, consensus, planning, execution or validation.
+    The audit records active LLM artifacts and guardrail rejections. It is a
+    governance/reporting artifact only; it does not alter RCA, consensus or
+    the final human handoff.
     """
     hypotheses = list(bb.hypotheses.values())
     items = [
@@ -90,6 +87,14 @@ def build_llm_usage_audit(bb: Blackboard, backend=None) -> LLMUsageAudit:
             any(h.source_agent == "llm_hypothesis_agent" for h in hypotheses),
             "Hypothesis(source_agent=llm_hypothesis_agent)",
             "root node must exist and cite >=2 real evidence IDs; GVL/EWAC still decide",
+        ),
+        _item(
+            "LLMVerifierAgent",
+            "bounded grounded verification of candidate hypotheses",
+            any(h.verification_details.get("llm_based") for h in hypotheses),
+            "Hypothesis.verification_details(llm_based=True)",
+            "validated schema/evidence IDs; verified=True requires cited direct root telemetry",
+            applicable=bool(hypotheses),
         ),
         _item(
             "LLMSelfConsistencySampler",
@@ -115,7 +120,7 @@ def build_llm_usage_audit(bb: Blackboard, backend=None) -> LLMUsageAudit:
         ),
         _item(
             "LLMCounterfactualAuditAgent",
-            "pre-remediation counterfactual stress-test",
+            "pre-handoff counterfactual stress-test",
             bb.llm_counterfactual_audit is not None,
             "LLMCounterfactualAudit",
             "tightening-only: may add rebuttals, uncertainty and telemetry requests; never approves",
@@ -130,41 +135,12 @@ def build_llm_usage_audit(bb: Blackboard, backend=None) -> LLMUsageAudit:
             applicable=bool(bb.information_requests),
         ),
         _item(
-            "LLMRemediationPlannerAgent",
-            "SOP-grounded remediation planning",
-            bool(bb.plan and bb.plan.source_agent == "llm_remediation_planner"),
-            "ActionPlan(source_agent=llm_remediation_planner)",
-            "SOP id/actions must match retrieved SOP; rollback required",
-            applicable=bb.verdict.accepted if bb.verdict else False,
-        ),
-        _item(
-            "LLMProvisionalSOPDraftAgent",
-            "long-tail SOP-gap handoff drafting",
-            bool(bb.plan and bb.plan.source_agent == "llm_provisional_sop_drafter"),
-            "ActionPlan(provisional=True)",
-            "read-only/handoff/safety-hold only; automation blocked",
-            applicable=bool(bb.plan and bb.plan.provisional),
-        ),
-        _item(
-            "LLMToolRouter",
-            "sandbox executor tool routing",
-            bool(
-                bb.execution_trace and any(
-                    "LLM tool route" in result.output
-                    for result in bb.execution_trace.results
-                )
-            ),
-            "ExecutionTrace(tool=...)",
-            "whitelisted tools only; invalid tool names/indices discarded",
-            applicable=bool(bb.execution_trace and bb.execution_trace.status == "executed"),
-        ),
-        _item(
-            "LLMRiskReviewerAgent",
-            "tightening-only safety review over SOP plan",
-            bb.llm_risk_review is not None,
-            "LLMRiskReview",
-            "can only increase risk, require HITL, or block; never approves",
-            applicable=bool(bb.plan),
+            "SOPRecommendation",
+            "retrieve approved SOPs for human NOC review",
+            bool(bb.sop_recommendations),
+            "Blackboard.sop_recommendations",
+            "recommendation only; no network tool or change interface exists",
+            applicable=bb.triage_status == "conclusive_triage",
         ),
         _item(
             "DebateModerator",
@@ -178,17 +154,15 @@ def build_llm_usage_audit(bb: Blackboard, backend=None) -> LLMUsageAudit:
             "operator-facing NOC handoff brief",
             bool(bb.operator_brief),
             "operator_brief",
-            "cited evidence refs are validated; cannot change verdict or plan",
+            "cited evidence and SOP IDs are validated; cannot change verdict",
         ),
     ]
     active = sum(1 for item in items if item.status == "active")
-    fallback = sum(1 for item in items if item.status == "fallback")
     totals = _meter_totals(backend)
     rejections = _rejection_counts(bb)
     audit = LLMUsageAudit(
         items=items,
         active_count=active,
-        fallback_count=fallback,
         **totals,
         **rejections,
     )
@@ -198,7 +172,7 @@ def build_llm_usage_audit(bb: Blackboard, backend=None) -> LLMUsageAudit:
         "llm_usage_auditor",
         (
             f"LLM usage audit generated: active={active}, "
-            f"fallback={fallback}, calls={audit.calls}, "
+            f"calls={audit.calls}, "
             f"gvl_rejected={audit.gvl_rejected}/{audit.gvl_submitted}"
         ),
     )

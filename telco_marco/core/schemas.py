@@ -65,6 +65,10 @@ class Hypothesis:
     falsification_test: str = ""            # how to try to disprove it
     domains_supporting: List[Domain] = field(default_factory=list)
     confidence: float = 0.0
+    raw_confidence: float = 0.0
+    calibrated_confidence: float = 0.0
+    policy_id: str = "default-ewac-u-v1"
+    policy_source: str = "default_interpretable"
     components: Dict[str, float] = field(default_factory=dict)  # EWAC sub-scores
     rebuttals: List[str] = field(default_factory=list)
     verified: Optional[bool] = None
@@ -92,6 +96,10 @@ class Verdict:
     accepted: bool
     reason: str
     ranking: List[Dict[str, Any]] = field(default_factory=list)
+    raw_confidence: float = 0.0
+    calibrated_confidence: float = 0.0
+    policy_id: str = "default-ewac-u-v1"
+    policy_source: str = "default_interpretable"
     id: str = field(default_factory=lambda: _uid("vrd"))
 
 
@@ -188,7 +196,7 @@ class LLMCounterfactualCheck:
 
 @dataclass
 class LLMCounterfactualAudit:
-    """Tightening-only counterfactual audit before remediation.
+    """Tightening-only counterfactual audit before operator handoff.
 
     The LLM may identify contradictions or missing observations, but it cannot
     reduce uncertainty, raise confidence, accept a verdict, or authorize action.
@@ -219,7 +227,8 @@ class LLMSelfConsistencyVote:
     """Validated self-consistency vote over LLM-generated diagnoses.
 
     This artifact is intentionally advisory: it can add a small EWAC component,
-    but it cannot bypass root/evidence validation, GVL, EWAC gates or HITL.
+    but it cannot bypass root/evidence validation, GVL, EWAC gates, or
+    diagnostic triage.
     """
     samples_requested: int
     samples_valid: int
@@ -233,7 +242,7 @@ class LLMUsageItem:
     """Runtime audit row for one LLM-capable agent/call site."""
     agent: str
     role: str
-    status: str                              # active | fallback | not_applicable
+    status: str                              # active | not_applicable
     artifact: str = ""
     guardrail: str = ""
     calls: int = 0
@@ -248,10 +257,9 @@ class LLMUsageItem:
 
 @dataclass
 class LLMUsageAudit:
-    """Summary of LLM-first usage and fallback/guardrail behavior."""
+    """Summary of LLM usage and guardrail behavior."""
     items: List[LLMUsageItem] = field(default_factory=list)
     active_count: int = 0
-    fallback_count: int = 0
     calls: int = 0
     prompt_tokens: int = 0
     completion_tokens: int = 0
@@ -330,7 +338,7 @@ class LLMObservationInterpretation:
 
 @dataclass
 class DiagnosticToolCandidate:
-    """Tool-produced root/fault/SOP candidate for LLM/tool-assisted RCA."""
+    """Tool-produced root/metric/SOP candidate for LLM-assisted RCA."""
     node_ref: str
     root_score: float
     fault_class: str
@@ -349,13 +357,43 @@ class DiagnosticToolAudit:
     """TAMO-style deterministic tool outputs exposed to LLM agents.
 
     This is not a verdict. It is a compact, auditable workbench over existing
-    blackboard evidence: root localization, fault typing, SOP matching and
+    blackboard evidence: root localization, metric hints, SOP matching and
     propagation/counterfactual support.
     """
     candidates: List[DiagnosticToolCandidate] = field(default_factory=list)
     tool_names: List[str] = field(default_factory=list)
     source_agent: str = "diagnostic_tool_agent"
     id: str = field(default_factory=lambda: _uid("dta"))
+
+
+@dataclass
+class KnowledgeRetrievalCandidate:
+    document_id: str
+    score: float
+    lexical_rank: Optional[int] = None
+    dense_rank: Optional[int] = None
+    rrf_score: float = 0.0
+    metadata_score: float = 0.0
+    filter_reason: str = "eligible"
+
+
+@dataclass
+class KnowledgeRetrievalAudit:
+    """One privacy-safe SOP or resolved-ticket retrieval trace."""
+    query_hash: str
+    query_preview: str
+    document_type: str
+    mode: str
+    index_version: str = ""
+    embedding_model: str = ""
+    redacted: bool = False
+    latency_ms: float = 0.0
+    candidates: List[KnowledgeRetrievalCandidate] = field(default_factory=list)
+    fallback_reason: str = ""
+    reranked: bool = False
+    reranker_reason: str = ""
+    source_agent: str = "knowledge_retriever"
+    id: str = field(default_factory=lambda: _uid("rag"))
 
 
 @dataclass
@@ -390,112 +428,3 @@ class RootCauseSet:
     status: str = "suspected"               # suspected | confirmed | resolved
     rationale: str = ""
     id: str = field(default_factory=lambda: _uid("rcs"))
-
-
-@dataclass
-class ActionStep:
-    description: str
-    sop_ref: Optional[str] = None
-    risk: float = 0.0                       # 0..1
-    rollback: Optional[str] = None
-    requires_approval: bool = False
-    approval_state: str = "auto"            # auto | pending | approved | rejected
-    executed: bool = False
-
-
-@dataclass
-class ProcedureStep:
-    """One constrained step in the SOP-derived incident handling flow."""
-    stage: str                                # observe | diagnose | remediate | validate
-    description: str
-    satisfied: bool
-    evidence_refs: List[str] = field(default_factory=list)
-    action_step_index: Optional[int] = None
-    sop_ref: Optional[str] = None
-    blockers: List[str] = field(default_factory=list)
-
-
-@dataclass
-class ProcedureFlow:
-    """SOP/Flow-of-Action contract for safe troubleshooting execution."""
-    root_cause_hypothesis_id: str
-    sop_ref: Optional[str]
-    steps: List[ProcedureStep] = field(default_factory=list)
-    precondition_coverage: float = 0.0
-    executable: bool = False
-    blockers: List[str] = field(default_factory=list)
-    source_agent: str = "procedure_flow"
-    id: str = field(default_factory=lambda: _uid("flow"))
-
-
-@dataclass
-class ExecutionStepResult:
-    """Auditable result of one sandboxed SOP/tool execution step."""
-    action_step_index: int
-    description: str
-    tool: str
-    status: str                              # executed | blocked | skipped
-    output: str
-    rollback_ref: Optional[str] = None
-    evidence_refs: List[str] = field(default_factory=list)
-
-
-@dataclass
-class ExecutionTrace:
-    """Sandboxed execution certificate for NOC remediation actions.
-
-    The trace is intentionally separate from ValidationResult: execution says
-    what action/tool steps were allowed and run; validation says whether the
-    observable incident state is expected to recover after those steps.
-    """
-    plan_id: str
-    procedure_flow_id: Optional[str]
-    status: str                              # executed | blocked | skipped
-    results: List[ExecutionStepResult] = field(default_factory=list)
-    blockers: List[str] = field(default_factory=list)
-    source_agent: str = "tool_execution"
-    id: str = field(default_factory=lambda: _uid("exec"))
-
-
-@dataclass
-class ActionPlan:
-    root_cause_hypothesis_id: str
-    steps: List[ActionStep] = field(default_factory=list)
-    source_agent: str = "remediation_planner"
-    overall_risk: float = 0.0
-    procedure_flow_id: Optional[str] = None
-    execution_allowed: bool = True
-    provisional: bool = False
-    provisional_reason: str = ""
-    blockers: List[str] = field(default_factory=list)
-    id: str = field(default_factory=lambda: _uid("plan"))
-
-
-@dataclass
-class LLMRiskFinding:
-    """One validated LLM safety finding for a remediation step."""
-    action_step_index: int
-    severity: str                            # low | medium | high
-    risk_delta: float
-    requires_human_approval: bool
-    rationale: str
-    rollback_gap: str = ""
-
-
-@dataclass
-class LLMRiskReview:
-    """LLM risk/safety review that can only tighten execution gates."""
-    plan_id: str
-    findings: List[LLMRiskFinding] = field(default_factory=list)
-    overall_decision: str = "allow"          # allow | hold_for_human | block
-    summary: str = ""
-    source_agent: str = "llm_risk_reviewer"
-    id: str = field(default_factory=lambda: _uid("lrr"))
-
-
-@dataclass
-class ValidationResult:
-    success: bool
-    recovered_kpis: List[str] = field(default_factory=list)
-    cleared_alarms: List[str] = field(default_factory=list)
-    note: str = ""

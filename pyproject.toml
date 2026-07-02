@@ -8,6 +8,7 @@ dependencies = []
 [project.optional-dependencies]
 ui = ["streamlit>=1.30"]
 llm = ["openai>=1.0", "python-dotenv>=1.0"]
+rag = ["openai>=1.0", "python-dotenv>=1.0"]
 
 [project.scripts]
 telco-marco = "telco_marco.cli:main"

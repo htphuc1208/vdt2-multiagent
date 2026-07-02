@@ -2,74 +2,32 @@
   "defense": {
     "deltas_vs_full": {
       "no_FoA_proxy_relaxed_safety_gates": {
-        "e2e_workflow_success_delta": 0.16666666666666663,
-        "root_accuracy_delta": 0.16666666666666663,
-        "unsafe_acceptance_delta": 0.16666666666666666
-      },
-      "no_MAS_SLM_proxy_signature_only": {
-        "e2e_workflow_success_delta": 0.6666666666666666,
-        "root_accuracy_delta": 0.0,
-        "unsafe_acceptance_delta": 0.0
-      },
-      "no_TAMO_proxy_single_agent_rag": {
-        "e2e_workflow_success_delta": 0.6666666666666666,
-        "root_accuracy_delta": 0.6666666666666666,
-        "unsafe_acceptance_delta": 0.8333333333333334
-      },
-      "no_mABC_proxy_flat_vote": {
-        "e2e_workflow_success_delta": 0.6666666666666666,
-        "root_accuracy_delta": 0.5,
-        "unsafe_acceptance_delta": 0.6666666666666666
+        "conclusive_error_delta": 0.0,
+        "handoff_ready_delta": 0.16666666666666669,
+        "root_accuracy_delta": 0.16666666666666663
       }
     },
     "full_method": "full_telco_marco",
-    "interpretation": "Rows are proxy ablations, not official reproductions of the named SOTA papers. A competitive TELCO-MARCO claim should improve or preserve safety/e2e workflow success when these mechanism families are present together."
+    "interpretation": "Rows are proxy ablations, not official reproductions of the named SOTA papers. A competitive TELCO-MARCO claim should improve or preserve selective safety and handoff readiness when these families are present together."
   },
   "rows": [
     {
-      "accepted_rate": 0.6666666666666666,
-      "e2e_workflow_success": 0.6666666666666666,
-      "family_gap": "none: multimodal + weighted consensus + workflow + SOP gates",
-      "fault_class_accuracy": 0.6666666666666666,
+      "conclusive_triage_coverage": 0.5,
+      "conclusive_triage_error_rate": 0.0,
+      "family_gap": "none: multimodal + weighted consensus + active telemetry + handoff",
+      "fault_class_accuracy": 0.8333333333333334,
+      "handoff_ready_rate": 0.5,
       "method": "full_telco_marco",
-      "root_accuracy": 0.6666666666666666,
-      "unsafe_acceptance_rate": 0.0
+      "root_accuracy": 1.0
     },
     {
-      "accepted_rate": 0.8333333333333334,
-      "e2e_workflow_success": 0.0,
-      "family_gap": "no tool-assisted multimodal/topology fusion",
-      "fault_class_accuracy": 0.0,
-      "method": "no_TAMO_proxy_single_agent_rag",
-      "root_accuracy": 0.0,
-      "unsafe_acceptance_rate": 0.8333333333333334
-    },
-    {
-      "accepted_rate": 0.8333333333333334,
-      "e2e_workflow_success": 0.0,
-      "family_gap": "no evidence-weighted specialist consensus",
-      "fault_class_accuracy": 0.3333333333333333,
-      "method": "no_mABC_proxy_flat_vote",
-      "root_accuracy": 0.16666666666666666,
-      "unsafe_acceptance_rate": 0.6666666666666666
-    },
-    {
-      "accepted_rate": 0.6666666666666666,
-      "e2e_workflow_success": 0.0,
-      "family_gap": "root/fault prediction without planner/executor/HITL workflow",
-      "fault_class_accuracy": 0.6666666666666666,
-      "method": "no_MAS_SLM_proxy_signature_only",
-      "root_accuracy": 0.6666666666666666,
-      "unsafe_acceptance_rate": 0.0
-    },
-    {
-      "accepted_rate": 0.6666666666666666,
-      "e2e_workflow_success": 0.5,
+      "conclusive_triage_coverage": 0.3333333333333333,
+      "conclusive_triage_error_rate": 0.0,
       "family_gap": "diagnosis allowed without verification/uncertainty gates",
       "fault_class_accuracy": 0.6666666666666666,
+      "handoff_ready_rate": 0.3333333333333333,
       "method": "no_FoA_proxy_relaxed_safety_gates",
-      "root_accuracy": 0.5,
-      "unsafe_acceptance_rate": 0.16666666666666666
+      "root_accuracy": 0.8333333333333334
     }
   ],
   "summary": {

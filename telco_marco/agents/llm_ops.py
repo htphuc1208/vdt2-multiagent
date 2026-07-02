@@ -1,45 +1,40 @@
-"""LLM-generated operator brief for telecom incident handling.
+"""Grounded operator handoff brief for the diagnostic copilot.
 
 The brief is a human-facing NOC handoff, not an extra decision channel. It is
-generated only from blackboard artifacts that already survived the EDGAR loop:
-evidence, hypotheses, verdict, missing-telemetry requests, remediation plan,
-HITL state, sandbox execution trace, and validation result.
-
-With MockLLM the agent is a no-op so tests and offline demos stay deterministic.
-With a real backend, the LLM produces a compact JSON brief that must cite real
-evidence IDs. Invalid or ungrounded briefs are rejected.
+generated only from evidence, hypotheses, the verdict, telemetry requests and
+approved SOP recommendations. The LLM produces a compact JSON brief that must
+cite real evidence IDs. Invalid output falls back to a deterministic brief.
 """
 from __future__ import annotations
 
 import json
 from typing import Any, Dict, Optional
 
-from telco_marco.agents.action import ApprovalState
 from telco_marco.core.blackboard import Blackboard
-from telco_marco.llm.backend import LLMBackend, MockLLM
+from telco_marco.llm.backend import (LLMBackend, LLMConfigurationError,
+                                     LLMRequestError)
 
 
 SYSTEM_PROMPT = """\
 You are a telecom NOC incident commander preparing a handoff brief.
 Use ONLY the supplied EDGAR blackboard JSON. Return exactly one JSON object:
 {
-  "status": "accepted|abstained|blocked|validated",
+  "status": "conclusive_triage|inconclusive",
   "diagnosis": "one sentence",
   "confidence": 0.0,
   "evidence_refs": ["ev-..."],
   "missing_data": ["short item"],
   "recommended_next_steps": ["short step"],
-  "hitl_required": true,
-  "execution": "short execution status",
-  "validation": "short status"
+  "recommended_sop_ids": ["SOP-..."]
 }
 
 Rules:
 - Cite only evidence IDs that appear in the input.
 - Do not invent alarms, KPIs, logs, nodes, vendors, commands, or ticket history.
-- If the verdict is not accepted, recommended_next_steps must focus on telemetry
-  acquisition / escalation, not remediation.
-- If high-risk remediation is pending approval, mark hitl_required=true.
+- For inconclusive triage, focus on missing telemetry, manual inspection, field
+  dispatch, or domain-owner escalation.
+- SOPs are recommendations for the NOC. Never claim that a command was run,
+  recovery was validated, or a network change was authorized.
 """
 
 
@@ -83,21 +78,6 @@ def _build_context(bb: Blackboard) -> str:
             "chosen_fault_class": chosen.fault_class if chosen else "",
             "chosen_evidence_refs": chosen.evidence_refs if chosen else [],
         }
-    plan = None
-    if bb.plan:
-        plan = {
-            "overall_risk": bb.plan.overall_risk,
-            "steps": [
-                {
-                    "description": step.description,
-                    "risk": step.risk,
-                    "requires_approval": step.requires_approval,
-                    "approval_state": str(step.approval_state),
-                    "rollback": step.rollback,
-                }
-                for step in bb.plan.steps
-            ],
-        }
     requests = [
         {
             "node": r.node_ref,
@@ -109,29 +89,6 @@ def _build_context(bb: Blackboard) -> str:
         }
         for r in bb.information_requests[:10]
     ]
-    validation = None
-    if bb.validation:
-        validation = {
-            "success": bb.validation.success,
-            "note": bb.validation.note,
-            "recovered_kpis": bb.validation.recovered_kpis[:10],
-            "cleared_alarms": bb.validation.cleared_alarms[:10],
-        }
-    execution = None
-    if bb.execution_trace:
-        execution = {
-            "status": bb.execution_trace.status,
-            "blockers": bb.execution_trace.blockers[:10],
-            "steps": [
-                {
-                    "index": result.action_step_index,
-                    "tool": result.tool,
-                    "status": result.status,
-                    "output": result.output,
-                }
-                for result in bb.execution_trace.results[:10]
-            ],
-        }
     arbitration_advice = None
     if bb.llm_arbitration_advice:
         arbitration_advice = [
@@ -164,11 +121,10 @@ def _build_context(bb: Blackboard) -> str:
             for h in top
         ],
         "verdict": verdict,
+        "triage_status": bb.triage_status,
         "information_requests": requests,
-        "remediation_plan": plan,
+        "sop_recommendations": bb.sop_recommendations,
         "llm_arbitration_advice": arbitration_advice,
-        "execution": execution,
-        "validation": validation,
     }
     return json.dumps(ctx, ensure_ascii=False)
 
@@ -185,22 +141,8 @@ def _normalize_brief(obj: Dict[str, Any], bb: Blackboard) -> Dict[str, Any]:
         valid_refs = [ref for ref in (chosen.evidence_refs if chosen else [])
                       if ref in valid_evidence][:5]
 
-    high_risk_pending = False
-    if bb.plan:
-        high_risk_pending = any(
-            step.requires_approval
-            and step.approval_state in {ApprovalState.PENDING, ApprovalState.REJECTED}
-            for step in bb.plan.steps
-        )
-
-    accepted = bool(bb.verdict and bb.verdict.accepted)
-    status = str(obj.get("status") or ("accepted" if accepted else "abstained"))
-    if bb.validation and bb.validation.success:
-        status = "validated"
-    elif high_risk_pending:
-        status = "blocked"
-    elif not accepted:
-        status = "abstained"
+    accepted = bb.triage_status == "conclusive_triage"
+    status = "conclusive_triage" if accepted else "inconclusive"
 
     confidence = obj.get("confidence")
     try:
@@ -213,16 +155,63 @@ def _normalize_brief(obj: Dict[str, Any], bb: Blackboard) -> Dict[str, Any]:
             return []
         return [str(item)[:240] for item in value if str(item).strip()]
 
+    missing_data = _list_of_str(obj.get("missing_data"))[:8]
+    if not missing_data:
+        unavailable = [
+            f"{request.node_ref}: "
+            + "/".join(kind.value for kind in request.evidence_kinds)
+            for request in bb.information_requests
+            if request.status != "fulfilled"
+        ]
+        chosen = (
+            bb.hypotheses.get(bb.verdict.chosen_hypothesis_id or "")
+            if bb.verdict else None
+        )
+        missing_data = list(dict.fromkeys(
+            [*(chosen.missing_evidence if chosen else []), *unavailable]
+        ))[:8]
+
+    next_steps = _list_of_str(obj.get("recommended_next_steps"))[:8]
+    if not next_steps:
+        if accepted and bb.sop_recommendations:
+            next_steps = [
+                f"NOC review {item['sop_id']}: {item['title']}"
+                for item in bb.sop_recommendations[:3]
+            ]
+        else:
+            next_steps = [
+                "Collect the missing telemetry or inspect the affected node manually",
+                "Escalate to the responsible domain owner if telemetry remains unavailable",
+            ]
+
+    allowed_sops = {item["sop_id"] for item in bb.sop_recommendations}
+    requested_sops = _list_of_str(obj.get("recommended_sop_ids"))
+    recommended_sops = [item for item in requested_sops if item in allowed_sops]
+    if accepted and not recommended_sops:
+        recommended_sops = [
+            item["sop_id"] for item in bb.sop_recommendations[:3]
+        ]
+
+    diagnosis = str(obj.get("diagnosis", "")).strip()[:500]
+    if not diagnosis:
+        chosen = (
+            bb.hypotheses.get(bb.verdict.chosen_hypothesis_id or "")
+            if bb.verdict else None
+        )
+        diagnosis = (
+            f"Likely root {chosen.root_node} with {chosen.fault_class}."
+            if accepted and chosen else
+            "Evidence is insufficient for a conclusive root-cause diagnosis."
+        )
+
     return {
         "status": status,
-        "diagnosis": str(obj.get("diagnosis", "")).strip()[:500],
+        "diagnosis": diagnosis,
         "confidence": confidence,
         "evidence_refs": valid_refs[:8],
-        "missing_data": _list_of_str(obj.get("missing_data"))[:8],
-        "recommended_next_steps": _list_of_str(obj.get("recommended_next_steps"))[:8],
-        "hitl_required": bool(obj.get("hitl_required")) or high_risk_pending,
-        "execution": str(obj.get("execution", "")).strip()[:500],
-        "validation": str(obj.get("validation", "")).strip()[:500],
+        "missing_data": missing_data,
+        "recommended_next_steps": next_steps,
+        "recommended_sop_ids": recommended_sops,
     }
 
 
@@ -235,8 +224,8 @@ class LLMIncidentBriefAgent:
         self.backend = backend
 
     def generate(self, bb: Blackboard, raise_on_error: bool = False) -> bool:
-        if self.backend is None or isinstance(self.backend, MockLLM):
-            return False
+        if self.backend is None:
+            raise LLMConfigurationError("LLMIncidentBriefAgent requires an LLM backend")
 
         try:
             raw = self.backend.complete(
@@ -246,20 +235,18 @@ class LLMIncidentBriefAgent:
                 response_format={"type": "json_object"},
             )
         except Exception as exc:
-            bb.log("ACTION", self.name, f"LLM operator brief failed: {exc}")
-            if raise_on_error:
-                raise
-            return False
+            bb.log("HANDOFF", self.name, f"LLM brief fallback: {exc}")
+            raw = "{}"
 
         obj = _json_object(raw)
         if not obj:
-            bb.log("ACTION", self.name,
-                   "LLM operator brief skipped: invalid JSON response")
-            return False
+            bb.log("HANDOFF", self.name,
+                   "Invalid LLM brief; using deterministic handoff")
+            obj = {}
 
         brief = _normalize_brief(obj, bb)
         bb.operator_brief = json.dumps(brief, ensure_ascii=False, indent=2)
-        bb.log("ACTION", self.name,
+        bb.log("HANDOFF", self.name,
                "Generated grounded operator brief for NOC handoff",
                evidence_refs=len(brief["evidence_refs"]),
                status=brief["status"])

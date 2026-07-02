@@ -1,10 +1,7 @@
 """LLM-driven adversarial debate transcript.
 
 This layer renders the structured Prosecutor/Defender/Judge exchange into a
-natural-language transcript. It works with BOTH backends:
-
-  * MockLLM  -> deterministic, fact-grounded narration (offline, reproducible)
-  * OpenAILLM / DeepSeekLLM -> real generative debate turns, still grounded
+natural-language transcript using the configured LLM backend.
 
 Crucially, the transcript is *grounded*: every turn is built from blackboard
 artifacts (evidence refs, EWAC sub-scores, rebuttals), so even the generative
@@ -103,7 +100,7 @@ class DebateModerator:
 
     def _narrate(self, kind: str, ctx: dict, sys: str) -> str:
         # Prefer a structured narrate() helper if the backend provides one
-        # (both MockLLM and OpenAILLM do); else fall back to complete().
+        # else use complete().
         narrate = getattr(self.backend, "narrate", None)
         if narrate is not None:
             try:

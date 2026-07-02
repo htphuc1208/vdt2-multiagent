@@ -131,6 +131,30 @@ def render_html(bb: Blackboard, inc=None) -> str:
             )
         p.append("</table>")
 
+    if getattr(bb, "knowledge_retrieval_audits", None):
+        p.append("<h2>Knowledge retrieval audit (SOP/ticket RAG)</h2>")
+        p.append("<table><tr><th>Type</th><th>Mode</th><th>Source</th>"
+                 "<th>Latency</th><th>Redacted</th><th>Candidates</th>"
+                 "<th>Fallback / reranker</th></tr>")
+        for audit in bb.knowledge_retrieval_audits[-20:]:
+            candidates = ", ".join(
+                f"{item.document_id}:{item.score:.3f}"
+                for item in audit.candidates[:5]
+            ) or "-"
+            notes = "; ".join(
+                note for note in (audit.fallback_reason, audit.reranker_reason)
+                if note
+            ) or "-"
+            p.append(
+                f"<tr><td>{_esc(audit.document_type)}</td>"
+                f"<td>{_esc(audit.mode)}</td>"
+                f"<td>{_esc(audit.source_agent)}</td>"
+                f"<td>{audit.latency_ms:.2f} ms</td>"
+                f"<td>{_esc(str(audit.redacted))}</td>"
+                f"<td>{_esc(candidates)}</td><td>{_esc(notes)}</td></tr>"
+            )
+        p.append("</table>")
+
     p.append("<h2>Hypothesis ranking (EWAC)</h2><table>"
              "<tr><th>#</th><th>Root</th><th>Fault class</th><th>Conf</th>"
              "<th>Uncertainty</th><th>Components</th><th>Verified</th>"
@@ -178,8 +202,8 @@ def render_html(bb: Blackboard, inc=None) -> str:
     if bb.verdict:
         v = bb.verdict
         cls = "ok" if v.accepted else "warn"
-        p.append(f"<h2>Verdict</h2><div class='card'><span class='{cls}'>"
-                 f"{'ACCEPTED' if v.accepted else 'INCONCLUSIVE/ESCALATED'}</span> · "
+        p.append(f"<h2>Triage verdict</h2><div class='card'><span class='{cls}'>"
+                 f"{_esc(bb.triage_status.upper())}</span> · "
                  f"conf={v.confidence:.3f} margin={v.margin:.3f}<br>{_esc(v.reason)}</div>")
 
     if getattr(bb, "llm_arbitration_advice", None):
@@ -278,99 +302,29 @@ def render_html(bb: Blackboard, inc=None) -> str:
     if bb.information_requests:
         p.append("<h2>Active evidence requests</h2><table>"
                  "<tr><th>Priority</th><th>Node</th><th>Modalities</th>"
-                 "<th>Information gain</th><th>Rationale</th></tr>")
+                 "<th>Status</th><th>Information gain</th><th>Rationale</th></tr>")
         for r in bb.information_requests:
             kinds = " / ".join(k.value for k in r.evidence_kinds)
             p.append(
                 f"<tr><td>P{r.priority}</td><td><code>{_esc(r.node_ref)}</code></td>"
-                f"<td>{_esc(kinds)}</td><td>{r.expected_information_gain:.3f}</td>"
+                f"<td>{_esc(kinds)}</td><td>{_esc(r.status)}</td>"
+                f"<td>{r.expected_information_gain:.3f}</td>"
                 f"<td>{_esc(r.rationale)}</td></tr>"
             )
         p.append("</table>")
 
-    if bb.plan:
-        p.append("<h2>Remediation plan (SOP-grounded)</h2>")
-        if bb.plan.provisional:
+    if bb.sop_recommendations:
+        p.append("<h2>SOP recommendations (NOC review)</h2>")
+        p.append("<table><tr><th>SOP</th><th>Version</th><th>Score</th>"
+                 "<th>Title</th><th>Recommended steps</th></tr>")
+        for item in bb.sop_recommendations:
+            steps = "; ".join(item["recommended_steps"][:5])
             p.append(
-                f"<div class='card warn'><b>PROVISIONAL:</b> "
-                f"{_esc(bb.plan.provisional_reason)}</div>"
-            )
-        p.append("<table>"
-                 "<tr><th>#</th><th>Step</th><th>SOP</th><th>Risk</th><th>Rollback</th></tr>")
-        for j, s in enumerate(bb.plan.steps, 1):
-            gate = " 🔒HITL" if s.requires_approval else ""
-            p.append(f"<tr><td>{j}</td><td>{_esc(s.description)}{gate}</td>"
-                     f"<td>{_esc(s.sop_ref)}</td><td>{s.risk}</td>"
-                     f"<td>{_esc(s.rollback)}</td></tr>")
-        p.append(f"</table><p>Overall risk: <b>{bb.plan.overall_risk}</b></p>")
-
-    if getattr(bb, "llm_risk_review", None):
-        review = bb.llm_risk_review
-        status = "ok" if review.overall_decision == "allow" else "warn" if review.overall_decision == "hold_for_human" else "bad"
-        p.append("<h2>LLM risk review (tightening-only)</h2>")
-        p.append(
-            f"<div class='card'><span class='{status}'>"
-            f"{_esc(review.overall_decision.upper())}</span> · "
-            f"findings={len(review.findings)}<br>{_esc(review.summary)}</div>"
-        )
-        p.append("<table><tr><th>Step</th><th>Severity</th><th>Risk delta</th>"
-                 "<th>HITL</th><th>Rationale</th><th>Rollback gap</th></tr>")
-        for finding in review.findings:
-            p.append(
-                f"<tr><td>{finding.action_step_index}</td>"
-                f"<td>{_esc(finding.severity)}</td>"
-                f"<td>{finding.risk_delta:.3f}</td>"
-                f"<td>{_esc(finding.requires_human_approval)}</td>"
-                f"<td>{_esc(finding.rationale)}</td>"
-                f"<td>{_esc(finding.rollback_gap or '-')}</td></tr>"
-            )
-        p.append("</table>")
-
-    if getattr(bb, "procedure_flow", None):
-        flow = bb.procedure_flow
-        status = "ok" if flow.executable else "bad"
-        p.append("<h2>Procedure flow (SOP-constrained)</h2>")
-        p.append(
-            f"<div class='card'><span class='{status}'>"
-            f"{'EXECUTABLE' if flow.executable else 'BLOCKED'}</span> · "
-            f"SOP={_esc(flow.sop_ref)} · "
-            f"precondition coverage={flow.precondition_coverage:.2f}</div>"
-        )
-        if flow.blockers:
-            p.append(f"<p><b>Blockers:</b> {_esc('; '.join(flow.blockers))}</p>")
-        p.append("<table><tr><th>Stage</th><th>Status</th><th>Description</th><th>Evidence</th></tr>")
-        for step in flow.steps:
-            status = "OK" if step.satisfied else "BLOCKED"
-            refs = ", ".join(step.evidence_refs) if step.evidence_refs else "-"
-            p.append(
-                f"<tr><td>{_esc(step.stage)}</td><td>{status}</td>"
-                f"<td>{_esc(step.description)}</td><td>{_esc(refs)}</td></tr>"
-            )
-        p.append("</table>")
-
-    if getattr(bb, "execution_trace", None):
-        trace = bb.execution_trace
-        status = "ok" if trace.status == "executed" else "bad"
-        p.append("<h2>Execution trace (sandboxed)</h2>")
-        p.append(
-            f"<div class='card'><span class='{status}'>"
-            f"{_esc(trace.status.upper())}</span> · "
-            f"plan=<code>{_esc(trace.plan_id or '-')}</code> · "
-            f"flow=<code>{_esc(trace.procedure_flow_id or '-')}</code></div>"
-        )
-        if trace.blockers:
-            p.append(f"<p><b>Blockers:</b> {_esc('; '.join(trace.blockers))}</p>")
-        p.append("<table><tr><th>#</th><th>Status</th><th>Tool</th>"
-                 "<th>Description</th><th>Output</th><th>Evidence</th></tr>")
-        for result in trace.results:
-            refs = ", ".join(result.evidence_refs) if result.evidence_refs else "-"
-            p.append(
-                f"<tr><td>{result.action_step_index}</td>"
-                f"<td>{_esc(result.status)}</td>"
-                f"<td>{_esc(result.tool)}</td>"
-                f"<td>{_esc(result.description)}</td>"
-                f"<td>{_esc(result.output)}</td>"
-                f"<td>{_esc(refs)}</td></tr>"
+                f"<tr><td>{_esc(item['sop_id'])}</td>"
+                f"<td>{_esc(item['version'])}</td>"
+                f"<td>{item['score']:.3f}</td>"
+                f"<td>{_esc(item['title'])}</td>"
+                f"<td>{_esc(steps)}</td></tr>"
             )
         p.append("</table>")
 
@@ -417,18 +371,11 @@ def render_html(bb: Blackboard, inc=None) -> str:
             )
         p.append("</table>")
 
-    if bb.validation:
-        cls = "ok" if bb.validation.success else "bad"
-        p.append(f"<h2>Validation</h2><div class='card'><span class='{cls}'>"
-                 f"{'SUCCESS' if bb.validation.success else 'FAILED'}</span> · "
-                 f"{_esc(bb.validation.note)}</div>")
-
     if getattr(bb, "llm_usage_audit", None):
         audit = bb.llm_usage_audit
         p.append("<h2>LLM usage audit</h2>")
         p.append(
             f"<div class='card'>active=<b>{audit.active_count}</b> · "
-            f"fallback=<b>{audit.fallback_count}</b> · "
             f"calls=<b>{audit.calls}</b><br>"
             f"tokens={audit.prompt_tokens}+{audit.completion_tokens} · "
             f"cost=${audit.estimated_cost_usd:.6f}<br>"
@@ -438,7 +385,7 @@ def render_html(bb: Blackboard, inc=None) -> str:
         p.append("<table><tr><th>Agent</th><th>Status</th><th>Role</th>"
                  "<th>Artifact</th><th>Guardrail</th></tr>")
         for item in audit.items:
-            cls = "ok" if item.status == "active" else "warn" if item.status == "fallback" else ""
+            cls = "ok" if item.status == "active" else ""
             p.append(
                 f"<tr><td>{_esc(item.agent)}</td>"
                 f"<td><span class='{cls}'>{_esc(item.status.upper())}</span></td>"
@@ -469,7 +416,7 @@ def render_html(bb: Blackboard, inc=None) -> str:
         p.append("</table>")
 
     if getattr(bb, "operator_brief", None):
-        p.append("<h2>LLM Operator Brief (grounded)</h2>")
+        p.append("<h2>Operator Handoff Brief (grounded)</h2>")
         p.append(f'<div class="card trace">{_esc(bb.operator_brief)}</div>')
 
     p.append("</body></html>")

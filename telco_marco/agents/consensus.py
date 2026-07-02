@@ -12,9 +12,9 @@ The Judge scores each hypothesis with:
   T = temporal precedence
   K = counterfactual propagation consistency
   R = unrefuted rebuttal penalty
-  V = fault-signature verification gate
+  V = LLM-bounded verification gate
   U = explicit uncertainty from missing/ambiguous observations
-  D = direct root evidence (alarm/log signature or persistent metric shift)
+  D = direct root evidence (alarm/log telemetry or persistent metric shift)
   LA = validated LLM arbitration advice (optional, never bypasses gates)
   LC = validated LLM self-consistency support across multiple samples
        (optional, never bypasses gates)
@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Dict, List
+from typing import Any, Dict, List, Optional
 
 from telco_marco.core.blackboard import Blackboard
 from telco_marco.core.schemas import (EvidenceKind, Hypothesis,
@@ -50,7 +50,7 @@ class EWACConfig:
     w_llm_advice: float = 0.10
     w_llm_consistency: float = 0.08
     # Profile-EWAC weights for metric-only/public traces. Kept separate from
-    # full EWAC because metric profiles are diagnostic but not automation-safe
+    # full EWAC because metric profiles are diagnostic but not conclusive
     # without independent alarm/log evidence.
     w_profile_direct: float = 0.50
     w_profile_causal_profile: float = 0.25
@@ -61,7 +61,7 @@ class EWACConfig:
     w_profile_rebuttal: float = 0.10
     w_profile_uncertainty: float = 0.15
     # Metric-only verification is a weak diagnostic penalty because the system
-    # already abstains from automation without an independent alarm/log modality.
+    # remains inconclusive without an independent alarm/log modality.
     w_profile_verify: float = 0.05
     score_normalizer: float = 1.55  # sum of positive full-model weights
     tau: float = 0.55          # acceptance threshold
@@ -74,6 +74,11 @@ class EWACConfig:
     min_agent_chain_participation: float = 0.50
     detect_multi_root: bool = True
     multi_root_tau: float = 0.50
+    policy_path: Optional[str] = None
+    calibrated_policy: Optional[Dict[str, Any]] = None
+    policy_id: str = "default-ewac-u-v1"
+    policy_source: str = "default_interpretable"
+    policy_error: str = ""
 
 
 class JudgeAgent:
@@ -82,6 +87,17 @@ class JudgeAgent:
     def __init__(self, kb: KnowledgeBase, cfg: EWACConfig = None):
         self.kb = kb
         self.cfg = cfg or EWACConfig()
+        if self.cfg.policy_path or self.cfg.calibrated_policy:
+            try:
+                from telco_marco.ewac_policy import apply_policy_to_config
+                apply_policy_to_config(
+                    self.cfg,
+                    self.cfg.calibrated_policy or self.cfg.policy_path,
+                )
+            except Exception as exc:
+                self.cfg.policy_id = "default-ewac-u-v1"
+                self.cfg.policy_source = "default_interpretable"
+                self.cfg.policy_error = str(exc)
 
     def _precedence_score(self, bb, h, ev) -> float:
         """1.0 if the root owns the globally-earliest critical/major alarm,
@@ -139,7 +155,9 @@ class JudgeAgent:
         G = 0.5 * cov + 0.5 * spec
         # P: historical prior from ticket retrieval
         query = h.statement + " " + " ".join(e.summary for e in ev[:6])
-        tickets = self.kb.retrieve_tickets(query, fault_class=h.fault_class, k=1)
+        hits = self.kb.search_tickets(query, fault_class=h.fault_class, k=1)
+        self.kb.attach_last_audit(bb, self.name)
+        tickets = [(hit.score, hit.document) for hit in hits]
         P = min(tickets[0][0], 1.0) if tickets else 0.0
         # T: temporal precedence - reward the node owning the EARLIEST
         #    critical/major alarm (the originating fault fires before its effects).
@@ -341,7 +359,21 @@ class JudgeAgent:
             )
             score = raw_score / max(normalizer, 1e-9)
         score = max(0.0, min(1.0, score))
+        calibrated = score
+        if c.calibrated_policy:
+            try:
+                from telco_marco.ewac_policy import calibrate_score
+                calibrated = calibrate_score(
+                    score,
+                    c.calibrated_policy.get("calibrator"),
+                )
+            except Exception:
+                calibrated = score
         h.confidence = round(score, 4)
+        h.raw_confidence = round(score, 4)
+        h.calibrated_confidence = round(calibrated, 4)
+        h.policy_id = c.policy_id
+        h.policy_source = c.policy_source
         h.components = {"E": round(E, 3), "S": round(S, 3), "G": round(G, 3),
                         "P": round(P, 3), "T": round(T, 3), "K": round(K, 3),
                         "D": round(D, 3), "CP": round(causal_profile, 3),
@@ -384,15 +416,37 @@ class JudgeAgent:
 
     def adjudicate(self, bb: Blackboard) -> Verdict:
         bb.root_cause_set = None
+        bb.log(
+            "GROUNDED_ARBITRATION",
+            self.name,
+            f"EWAC policy source: {self.cfg.policy_source}",
+            policy_id=self.cfg.policy_id,
+            warning=self.cfg.policy_error,
+        )
         for h in bb.hypotheses.values():
             self._score(bb, h)
         ranked = bb.ranked_hypotheses()
         ranking = [{"hypothesis_id": h.id, "root_node": h.root_node,
                     "fault_class": h.fault_class, "confidence": h.confidence,
+                    "raw_confidence": h.raw_confidence,
+                    "calibrated_confidence": h.calibrated_confidence,
+                    "policy_id": h.policy_id,
+                    "policy_source": h.policy_source,
                     "components": h.components, "verified": h.verified}
                    for h in ranked]
         if not ranked:
-            v = Verdict(None, 0.0, 0.0, False, "no hypotheses", ranking)
+            v = Verdict(
+                None,
+                0.0,
+                0.0,
+                False,
+                "no hypotheses",
+                ranking,
+                raw_confidence=0.0,
+                calibrated_confidence=0.0,
+                policy_id=self.cfg.policy_id,
+                policy_source=self.cfg.policy_source,
+            )
             bb.verdict = v
             return v
         top = ranked[0]
@@ -453,7 +507,7 @@ class JudgeAgent:
             reason = (
                 "inconclusive: multi-root suspected; multiple independent "
                 f"verified hypotheses found ({roots}). Escalate or split the "
-                "incident before remediation."
+                "incident for operator handoff."
             )
             bb.root_cause_set = RootCauseSet(
                 components=components,
@@ -469,7 +523,7 @@ class JudgeAgent:
             )
         elif accepted:
             reason = (
-                "accepted: fault signature verified with low uncertainty and "
+                "accepted: grounded root evidence verified with low uncertainty and "
                 "sufficient margin over alternatives "
                 f"(conf={top.confidence:.2f}, margin={margin:.2f}, "
                 f"uncertainty={top.uncertainty:.2f}, "
@@ -480,9 +534,9 @@ class JudgeAgent:
             and not top.verification_details.get("automation_eligible", False)
         ):
             reason = (
-                "inconclusive for automation: profile-based metric diagnosis "
+                "inconclusive: profile-based metric diagnosis "
                 f"ranks {top.root_node}, but an independent alarm/log modality "
-                "is required before remediation."
+                "is required before conclusive triage."
             )
         else:
             agent_reason = ""
@@ -500,7 +554,18 @@ class JudgeAgent:
                       f"(delta={self.cfg.delta}), verified={top.verified}, "
                       f"uncertainty={top.uncertainty:.2f} "
                       f"(max={self.cfg.max_uncertainty}){agent_reason}")
-        v = Verdict(top.id, top.confidence, round(margin, 4), accepted, reason, ranking)
+        v = Verdict(
+            top.id,
+            top.confidence,
+            round(margin, 4),
+            accepted,
+            reason,
+            ranking,
+            raw_confidence=top.raw_confidence,
+            calibrated_confidence=top.calibrated_confidence,
+            policy_id=self.cfg.policy_id,
+            policy_source=self.cfg.policy_source,
+        )
         bb.verdict = v
         bb.log("GROUNDED_ARBITRATION", self.name,
                f"Verdict: {'ACCEPT' if accepted else 'ITERATE/ESCALATE'} "

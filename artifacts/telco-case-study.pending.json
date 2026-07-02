@@ -1,32 +1,45 @@
 {
   "schema": "telco-marco-case-study-readiness-v1",
-  "status": "blocked_by_missing_operator_payload",
-  "generated_date": "2026-06-28",
-  "required_private_inputs": [
-    "one real incident timeline",
-    "anonymized topology with stable node aliases",
+  "status": "public_real_incident_added_operator_private_replay_still_pending",
+  "generated_date": "2026-07-01",
+  "public_real_case_study": "artifacts/telco-case-study.rogers-2022.json",
+  "validation_artifact": "artifacts/telco-case-study-validation.rogers-2022.json",
+  "public_real_case_summary": {
+    "case_study_id": "TELCO-CS-ROGERS-2022-07-08",
+    "incident": "Rogers Canada-wide outage on 2022-07-08",
+    "evaluation_mode": "retrospective_public_evidence",
+    "source_count": 3,
+    "accepted": false,
+    "resolution_confirmed": true
+  },
+  "remaining_private_replay_gap": [
+    "one operator-private incident timeline",
+    "anonymized topology with stable private node aliases",
     "alarm/KPI/log snippets with bucketed values",
     "operator-confirmed verdict or resolution note",
-    "SOP, HITL, or handoff outcome"
+    "SOP recommendation and human handoff outcome from the private workflow"
   ],
   "public_artifact_contract": {
     "case_study_id": "required",
+    "case_kind": "public_real_incident or operator_redacted",
+    "evaluation_mode": "retrospective_public_evidence for public incidents",
+    "provenance": "required for public real incidents",
     "redaction": {
       "anonymous": true,
       "raw_data_committed": false
     },
-    "timeline": "non-empty list with evidence_refs",
-    "topology": "nodes and edges with anonymized IDs",
+    "timeline": "non-empty list with evidence_refs and source_refs when public",
+    "topology": "nodes and edges with anonymized or public-safe IDs",
     "telemetry": "redacted evidence rows with stable IDs",
     "verdict": "root_top1, root_top3, fault_class, accepted, evidence_refs",
-    "operator_outcome": "resolution_confirmed and SOP/HITL/handoff outcome",
+    "operator_outcome": "resolution_confirmed and human handoff outcome",
     "bounded_metrics": "root_top1_correct, root_top3_contains, evidence_validity, telemetry_request_usefulness"
   },
   "example_artifact": "examples/telco_case_study.redacted.example.json",
   "validation_command": [
     "python3 -m telco_marco.cli validate-case-study",
-    "--case-study examples/telco_case_study.redacted.example.json",
-    "--output artifacts/telco-case-study-validation.example.json"
+    "--case-study artifacts/telco-case-study.rogers-2022.json",
+    "--output artifacts/telco-case-study-validation.rogers-2022.json"
   ],
-  "claim_policy": "Do not claim operator relevance or real telco case-study performance until a non-example redacted artifact passes validate-case-study."
+  "claim_policy": "Public real-incident grounding is now available. Do not claim operator-private replay or prospective NOC performance until a private redacted artifact passes validate-case-study."
 }
